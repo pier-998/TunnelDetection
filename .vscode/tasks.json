@@ -1,0 +1,132 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "CMake Configure Local",
+            "type": "shell",
+            "command": "powershell.exe",
+            "args": [
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                "${workspaceFolder}/tools/cmake.ps1",
+                "--preset",
+                "local-app"
+            ],
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "problemMatcher": "$msCompile"
+        },
+        {
+            "label": "Build Debug TunnelDetection",
+            "detail": "日常构建：使用预编译桥接库，不配置 TensorStore",
+            "type": "shell",
+            "command": "powershell.exe",
+            "args": [
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                "${workspaceFolder}/tools/cmake.ps1",
+                "--build",
+                "--preset",
+                "local-app-debug"
+            ],
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "group": {
+                "kind": "build",
+                "isDefault": true
+            },
+            "problemMatcher": "$msCompile"
+        },
+        {
+            "label": "Build Debug FULL (TensorStore)",
+            "detail": "全量构建：首次构建或 TensorStore/桥接层变动后使用",
+            "type": "shell",
+            "command": "powershell.exe",
+            "args": [
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                "${workspaceFolder}/tools/cmake.ps1",
+                "--build",
+                "--preset",
+                "local-debug"
+            ],
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "dependsOn": [
+                "CMake Configure FULL (TensorStore)"
+            ],
+            "problemMatcher": "$msCompile"
+        },
+        {
+            "label": "Build Release TunnelDetection",
+            "detail": "增量构建（仅主程序）",
+            "type": "shell",
+            "command": "powershell.exe",
+            "args": [
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                "${workspaceFolder}/tools/cmake.ps1",
+                "--build",
+                "--preset",
+                "local-app-release"
+            ],
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "problemMatcher": "$msCompile"
+        },
+        {
+            "label": "Build Release FULL (TensorStore)",
+            "detail": "全量构建：首次构建或 TensorStore/桥接层变动后使用",
+            "type": "shell",
+            "command": "powershell.exe",
+            "args": [
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                "${workspaceFolder}/tools/cmake.ps1",
+                "--build",
+                "--preset",
+                "local-release"
+            ],
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "dependsOn": [
+                "CMake Configure FULL (TensorStore)"
+            ],
+            "problemMatcher": "$msCompile"
+        },
+        {
+            "label": "CMake Configure FULL (TensorStore)",
+            "detail": "首次构建或存储模块变动后，配置完整 TensorStore 构建树",
+            "type": "shell",
+            "command": "powershell.exe",
+            "args": [
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                "${workspaceFolder}/tools/cmake.ps1",
+                "--preset",
+                "local"
+            ],
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "problemMatcher": "$msCompile"
+        }
+    ]
+}

@@ -1,0 +1,45 @@
+# ç¼–è¯‘è¾“å‡º
+build/
+out/
+bin/
+Debug/
+Release/
+x64/
+cmake-build-*/
+CMakeFiles/
+CMakeCache.txt
+*.user
+*.autosave
+
+# ç›®æ ‡æ–‡ä»¶å’Œåº“
+*.obj
+*.o
+*.exe
+*.dll
+*.lib
+*.pdb
+*.ilk
+*.exp
+
+# Qt ç”Ÿæˆæ–‡ä»¶
+moc_*.cpp
+ui_*.h
+qrc_*.cpp
+
+# IDE
+.vs/
+
+# æœ¬æœºç¯å¢ƒé…ç½®ï¼ˆé‡Œé¢æ˜¯ä½ ç”µè„‘çš„è·¯å¾„ï¼‰
+CMakeUserPresets.json
+field_backup/
+
+__pycache__/
+*.pyc
+/*.tif
+
+__pycache__/
+*.pyc
+/*.tif
+
+# ·ÅĞĞÏîÄ¿ĞèÒªµÄµÚÈı·½Ô¤±àÒë¿â
+!3rdparty/tinyxml/*.lib

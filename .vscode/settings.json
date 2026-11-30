@@ -1,0 +1,11 @@
+{
+    "cmake.useCMakePresets": "always",
+    "cmake.configureOnOpen": false,
+    "cmake.configureOnEdit": false,
+    "cmake.skipConfigureIfCachePresent": true,
+    "cmake.buildBeforeRun": true,
+    "cmake.defaultBuildTarget": "TunnelDetection",
+    "cmake.debugConfig": {
+        "cwd": "${workspaceFolder}/bin/Debug"
+    }
+}

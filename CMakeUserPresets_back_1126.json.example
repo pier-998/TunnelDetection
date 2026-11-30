@@ -1,0 +1,129 @@
+{
+    "version": 6,
+    "configurePresets": [
+        {
+            "name": "local",
+            "displayName": "Personal PC - VS2022 x64 (v143)",
+            "inherits": "common",
+            "generator": "Visual Studio 17 2022",
+            "architecture": "x64",
+            "toolset": "v143,host=x64",
+            "cacheVariables": {
+                "CMAKE_PREFIX_PATH": "D:/program/Qt/6.9.0/msvc2022_64",
+                "CMAKE_ASM_NASM_COMPILER": "D:/1Work/42_TunnelDetection/runtime/nasm-2.16.03/nasm.exe",
+                "OpenCV_DIR": "D:/1Work/42_TunnelDetection/runtime/opencv/build/x64/vc16/lib",
+                "DALSA_DIR": "C:/Program Files/Teledyne DALSA/Sapera",
+                "HIK_MVS_DIR": "C:/Program Files (x86)/MVS/Development",
+                "TUNNEL_USE_Z5": "OFF",
+                "TUNNEL_USE_PREBUILT_TSBRIDGE": "OFF",
+                "CMAKE_POLICY_VERSION_MINIMUM": "3.5",
+                "FETCHCONTENT_QUIET": "OFF",
+                "Python3_EXECUTABLE": "D:/ProgramData/anaconda3/python.exe"
+            },
+            "environment": {
+                "PATH": "D:/program/Qt/6.9.0/msvc2022_64/bin;D:/1Work/42_TunnelDetection/runtime/opencv/build/x64/vc16/bin;D:/1Work/42_TunnelDetection/runtime/nasm-2.16.03;C:/Program Files/Teledyne DALSA/Sapera/Bin;C:/Program Files (x86)/Common Files/MVS/Runtime/Win64_x64;$penv{PATH}"
+            }
+        },
+        {
+            "name": "local-app",
+            "displayName": "Daily application - prebuilt TsZarrBridge",
+            "inherits": "local",
+            "binaryDir": "${sourceDir}/build/local-app",
+            "cacheVariables": {
+                "TUNNEL_USE_PREBUILT_TSBRIDGE": "ON",
+                "CMAKE_CONFIGURATION_TYPES": "Debug;Release",
+                "CMAKE_ASM_NASM_COMPILER": null
+            }
+        }
+    ],
+    "buildPresets": [
+        {
+            "name": "local-app-debug",
+            "displayName": "Debug application (prebuilt storage)",
+            "configurePreset": "local-app",
+            "configuration": "Debug",
+            "targets": [
+                "TunnelDetection"
+            ],
+            "nativeToolOptions": [
+                "/m"
+            ]
+        },
+        {
+            "name": "local-app-release",
+            "displayName": "Release application (prebuilt storage)",
+            "configurePreset": "local-app",
+            "configuration": "Release",
+            "targets": [
+                "TunnelDetection"
+            ],
+            "nativeToolOptions": [
+                "/m"
+            ]
+        },
+        {
+            "name": "local-debug",
+            "displayName": "Debug 全量构建（含 TensorStore，首次/TensorStore 变动时用）",
+            "configurePreset": "local",
+            "configuration": "Debug",
+            "targets": [
+                "TunnelDetection",
+                "TsZarrBench",
+                "ZarrRulesSelfTest",
+                "AutoExposureControllerSelfTest"
+            ],
+            "nativeToolOptions": [
+                "/m"
+            ]
+        },
+        {
+            "name": "local-debug-fast",
+            "displayName": "Debug 增量构建（仅主程序，日常默认）",
+            "configurePreset": "local",
+            "configuration": "Debug",
+            "targets": [
+                "TunnelDetection"
+            ],
+            "nativeToolOptions": [
+                "/m",
+                "/p:BuildProjectReferences=false"
+            ]
+        },
+        {
+            "name": "local-release",
+            "displayName": "Release 全量构建（含 TensorStore）",
+            "configurePreset": "local",
+            "configuration": "Release",
+            "targets": [
+                "TunnelDetection",
+                "TsZarrBench",
+                "ZarrRulesSelfTest",
+                "AutoExposureControllerSelfTest"
+            ],
+            "nativeToolOptions": [
+                "/m"
+            ]
+        },
+        {
+            "name": "local-release-fast",
+            "displayName": "Release 增量构建（仅主程序）",
+            "configurePreset": "local",
+            "configuration": "Release",
+            "targets": [
+                "TunnelDetection"
+            ],
+            "nativeToolOptions": [
+                "/m",
+                "/p:BuildProjectReferences=false"
+            ]
+        }
+    ],
+    "packagePresets": [
+        {
+            "name": "debug",
+            "description": "",
+            "displayName": "",
+            "configurePreset": "local"
+        }
+    ]
+}

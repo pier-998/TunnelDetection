@@ -1,0 +1,31 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "Debug TunnelDetection",
+            "type": "cppvsdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/bin/Debug/TunnelDetection.exe",
+            "args": [],
+            "preLaunchTask": "Build Debug TunnelDetection",
+            "stopAtEntry": false,
+            "cwd": "${workspaceFolder}/bin/Debug",
+            "environment": [],
+            "externalConsole": false,
+            "visualizerFile": "c:\\Users\\Lenovo\\AppData\\Roaming\\Code\\User\\workspaceStorage\\a05ee9c02dfe74d1a72de2057717389f\\tonka3000.qtvsctools\\qt.natvis.xml"
+        },
+        {
+            "name": "Run TunnelDetection",
+            "type": "cppvsdbg",
+            "request": "launch",
+            "program": "${workspaceFolder}/bin/Debug/TunnelDetection.exe",
+            "args": [],
+            "preLaunchTask": "Build Debug TunnelDetection",
+            "stopAtEntry": false,
+            "cwd": "${workspaceFolder}/bin/Debug",
+            "environment": [],
+            "externalConsole": false,
+            "visualizerFile": "c:\\Users\\Lenovo\\AppData\\Roaming\\Code\\User\\workspaceStorage\\a05ee9c02dfe74d1a72de2057717389f\\tonka3000.qtvsctools\\qt.natvis.xml"
+        }
+    ]
+}
