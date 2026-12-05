@@ -1,4 +1,5 @@
 #pragma once
+#include <QElapsedTimer>
 #include "ui_TunnelDetection.h"
 #include "Globals.h"
 #include "QSimpleLed.h"
@@ -148,6 +149,17 @@ public:
      __int64 m_pulse_save;
      double m_gyksave;
      double tmp_dmil_GYK;
+
+     // GYK里程跳变过滤（里程单位km，限速120km/h）
+     bool acceptGykMileage(double newMilKm); // true=采纳；false=判定为跳变，丢弃
+     void resetGykFilter();                  // 重新建立基准（如重新连接串口时调用）
+     bool m_gykHasBase = false;              // 是否已有可信基准
+     double m_gykLastMil = 0.0;              // 最近一次被采纳的里程
+     QElapsedTimer m_gykLastTimer;           // 距上次采纳的时间
+     double m_gykCandMil = 0.0;              // 连续被拒时的候选里程
+     int m_gykCandCnt = 0;                   // 候选里程连续一致的次数
+     QElapsedTimer m_gykCandTimer;
+     int m_gykRejectTotal = 0;               // 累计丢弃次数（调试用）
 
      /////////自动模式///////////////////////////////////////////////////////////////
      int find_tunnel_idxII();                       //

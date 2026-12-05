@@ -1545,6 +1545,76 @@ void TunnelDetection::dataRealTimeActionSlot()
     }
     pRrealTimeState->show();
 }
+//////GYK里程跳变过滤////////////////////////////////////////////////////////////////////
+namespace {
+const double kGykMaxSpeedKmh = 120.0; // 最高时速
+const double kGykSpeedMargin = 1.3;   // 速度余量（系数）
+const double kGykBaseTolKm = 0.030;   // 固定容差30m（GYK本身的量化/抖动）
+const int kGykResyncCount = 3;        // 连续N帧互相一致，则认为是真实跳变(如GYK里程校正)，重新建基准
+}
+
+void TunnelDetection::resetGykFilter()
+{
+    m_gykHasBase = false;
+    m_gykCandCnt = 0;
+}
+
+bool TunnelDetection::acceptGykMileage(double newMilKm)
+{
+    const double vmaxKmPerSec = kGykMaxSpeedKmh / 3600.0;
+
+    // 1) 没有基准（程序刚启动/重连）：先不采纳，需要连续几帧互相一致才建立基准
+    // 2) 有基准：新值与上次采纳值之差，不能超过 (时速上限 * 间隔时间 * 余量 + 固定容差)，增大/减小都允许
+    bool plausible;
+    if (m_gykHasBase)
+    {
+        double dt = m_gykLastTimer.isValid() ? m_gykLastTimer.elapsed() / 1000.0 : 0.0;
+        double limit = vmaxKmPerSec * dt * kGykSpeedMargin + kGykBaseTolKm;
+        plausible = std::fabs(newMilKm - m_gykLastMil) <= limit;
+    }
+    else
+    {
+        plausible = false;
+    }
+
+    if (plausible)
+    {
+        m_gykLastMil = newMilKm;
+        m_gykLastTimer.restart();
+        m_gykCandCnt = 0;
+        return true;
+    }
+
+    // 不合理：判断是不是“真实跳变”——连续多帧互相一致
+    bool candOk = false;
+    if (m_gykCandCnt > 0 && m_gykCandTimer.isValid())
+    {
+        double dtc = m_gykCandTimer.elapsed() / 1000.0;
+        double limitc = vmaxKmPerSec * dtc * kGykSpeedMargin + kGykBaseTolKm;
+        candOk = std::fabs(newMilKm - m_gykCandMil) <= limitc;
+    }
+    m_gykCandCnt = candOk ? (m_gykCandCnt + 1) : 1;
+    m_gykCandMil = newMilKm;
+    m_gykCandTimer.restart();
+
+    if (m_gykCandCnt >= kGykResyncCount)
+    {
+        qDebug() << "GYK里程重新建立基准:" << QString::number(newMilKm, 'f', 3)
+                 << "原基准:" << QString::number(m_gykLastMil, 'f', 3);
+        m_gykHasBase = true;
+        m_gykLastMil = newMilKm;
+        m_gykLastTimer.restart();
+        m_gykCandCnt = 0;
+        return true;
+    }
+
+    ++m_gykRejectTotal;
+    qDebug() << "GYK里程跳变，丢弃:" << QString::number(newMilKm, 'f', 3)
+             << "上次采纳:" << QString::number(m_gykLastMil, 'f', 3)
+             << "累计丢弃:" << m_gykRejectTotal;
+    return false;
+}
+
 //////串口接收GYK里程////////////////////////////////////////////////////////////////////
 void TunnelDetection::sp_gyk(void)
 {
@@ -1595,6 +1665,7 @@ void TunnelDetection::readData()
         // 解析出实时里程和速度
         // 正常数据帧长20字节
         // AA 55 3A 65 ED 24 65 00 00 00 03 B3 1F 02 01 6F 1A 00 01 D4
+        bool milOk = false; // 本帧里程是否被采纳
         QByteArray recvData = serialPort->readAll();
         //	qDebug() << "Received1:" << recvData.toHex();
         int recv_length = recvData.size();
@@ -1648,13 +1719,9 @@ void TunnelDetection::readData()
             double m_dmil_GYK_tmp = value1 / 1000.0;
             //	qDebug() << "Received:" << m_dmil_GYK_tmp;
 
-            // 过滤不正常的gyk里程
-            if (!gtunnel_ledger_struct.empty())
-            {
-                // 如果里程是正常的，在此赋值更新
-                m_dmil_GYK = m_dmil_GYK_tmp;
-            }
-            else
+            // 过滤不正常的gyk里程：与上次采纳值相比，超出时速0-120km/h可能走过的距离，视为跳变，不采纳
+            milOk = acceptGykMileage(m_dmil_GYK_tmp);
+            if (milOk)
             {
                 m_dmil_GYK = m_dmil_GYK_tmp;
             }
@@ -1662,7 +1729,7 @@ void TunnelDetection::readData()
             // 		QString tmp = QString::number(m_dmil_GYK, 'f', 3);
             // 		ui.lcdNumber_nmil->display(tmp);
             //	qDebug() << "Received mil:" << tmp;
-            m_dmil_GYK_his = m_dmil_GYK;
+            if (milOk) m_dmil_GYK_his = m_dmil_GYK;
 
             // 恢复速度数值
             QByteArray speedByteArray;
@@ -1670,13 +1737,14 @@ void TunnelDetection::readData()
 
             // 界面刷新显示速度
             bool ok1;
-            m_dspeed_GYK = speedByteArray.toHex().toInt(&ok1, 16);
+            int spd = speedByteArray.toHex().toInt(&ok1, 16);
+            if (milOk) m_dspeed_GYK = spd; // 跳变帧的速度同样不采纳
             //	ui.lcdNumber_spe->display(m_dspeed_GYK);
             qDebug() << "Received speed :" << m_dspeed_GYK;
         }
         responseData.clear();
         //	serialPort->clear(); //清空缓存区
-        m_milDirect->SetZero();
+        if (milOk) m_milDirect->SetZero(); // 丢弃帧不清零脉冲，修正里程继续基于上次有效GYK累加
     }
 }
 void TunnelDetection::gyk_readData()
@@ -1686,6 +1754,7 @@ void TunnelDetection::gyk_readData()
     // 正常数据帧长172字节
     // 1002005011000100050038006701000000000000000000000000000017000000000000000000010000cf39c005129c526100000006040000ff5d19115f002000020000000000002bfd2a082232630100007efc0b1003
     // 100200501100010005003800670080002020202000000bd50309a500530005000000000000002ee200683930009f20a86146000020040c1010048748065f0020000200000009c97a0715071c3109e901000040517c1003100200129100a500020122ea0000033e0009a5001010781003
+    bool milOk = false; // 本帧里程是否被采纳
     QByteArray recvData = serialPort->readAll();
     //	qDebug() << "Received1:" << recvData.toHex();
     int recv_length = recvData.size();
@@ -1785,18 +1854,14 @@ void TunnelDetection::gyk_readData()
         double m_dmil_GYK_tmp = value1 / 1000.0;
         //	qDebug() << "Received:" << m_dmil_GYK_tmp;
 
-        // 过滤不正常的gyk里程
-        if (!gtunnel_ledger_struct.empty())
-        {
-            // 如果里程是正常的，在此赋值更新
-            m_dmil_GYK = m_dmil_GYK_tmp;
-        }
-        else
+        // 过滤不正常的gyk里程：与上次采纳值相比，超出时速0-120km/h可能走过的距离，视为跳变，不采纳
+        milOk = acceptGykMileage(m_dmil_GYK_tmp);
+        if (milOk)
         {
             m_dmil_GYK = m_dmil_GYK_tmp;
         }
 
-        m_dmil_GYK_his = m_dmil_GYK;
+        if (milOk) m_dmil_GYK_his = m_dmil_GYK;
 
         // 恢复速度数值
         QByteArray speedByteArray;
@@ -1807,13 +1872,14 @@ void TunnelDetection::gyk_readData()
 
         // 界面刷新显示速度
         bool ok1;
-        m_dspeed_GYK = speedByteArray.toHex().toInt(&ok1, 16);
+        int spd = speedByteArray.toHex().toInt(&ok1, 16);
+        if (milOk) m_dspeed_GYK = spd; // 跳变帧的速度同样不采纳
         //	ui.lcdNumber_spe->display(m_dspeed_GYK);
         qDebug() << "Received speed :" << m_dspeed_GYK;
     }
     responseData.clear();
     //	serialPort->clear(); //清空缓存区
-    m_milDirect->SetZero();
+    if (milOk) m_milDirect->SetZero(); // 丢弃帧不清零脉冲，修正里程继续基于上次有效GYK累加
 }
 void TunnelDetection::timerUpDateprogress()
 {
