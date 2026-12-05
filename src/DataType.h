@@ -83,6 +83,8 @@ typedef struct program_set_struct
     int ZarrMinFreeGB;      // 开始写入及写入过程允许的最小剩余空间（GB）
     int ZarrNormalize;      // 图像转正开关：1按现场规则转正，0严格按相机原始方向写 Zarr
     QString ZarrMachineId;  // 转正规则机器编号：A/B；raw 模式可为空
+    int AutoExposureEnterM; // 自动曝光：进入隧道口后多少米才开始调整曝光（默认30）
+    int AutoExposureExitM;  // 自动曝光：出隧道口前多少米停止调整曝光（默认30）
     program_set_struct()
     {
         ZhuCong = 0;
@@ -110,6 +112,8 @@ typedef struct program_set_struct
         ZarrVerifyOnClose = 1;
         ZarrMinFreeGB = 10;
         ZarrNormalize = 0;
+        AutoExposureEnterM = 30;
+        AutoExposureExitM = 30;
         ZarrMachineId = "";
     }
 } program_set_struct, *pprogram_set_struct;
