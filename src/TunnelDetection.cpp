@@ -146,48 +146,50 @@ TunnelDetection::TunnelDetection(QWidget* parent)
         labelShowImg[i]->setStyleSheet("border: 1px solid black;");
         labelShowImg[i]->setAlignment(Qt::AlignCenter);
 
-        if (g_program_setInfor.ObjectType == QStringLiteral("无砟轨道"))
+        // 显示区域尺寸：所有对象类型共用同一套逻辑，保证一定会设置固定宽高
+        // 通用规则：宽 = 屏宽/相机数 - 1，高 = 宽（2048宽的相机高 = 2倍宽）
+        int iwidth = mRect.width() / g_program_setInfor.CameraNumber - 1;
+        int iheigth = iwidth;
+        if (g_program_setInfor.Set_show_WH == 0) // 1代表手动设置，0代表自动设置
         {
-            int iwidth = mRect.width() / 118; // 屏幕宽度按128分成138份，只有肥东站那事改成了118
             if (g_cameraInfor[i].ImageWidth == 4096)
             {
-                labelShowImg[i]->setFixedWidth(iwidth * 32);
-                labelShowImg[i]->setFixedHeight(iwidth * 32);
+                iheigth = iwidth;
             }
             if (g_cameraInfor[i].ImageWidth == 2048)
             {
-                labelShowImg[i]->setFixedWidth(iwidth * 16);
-                labelShowImg[i]->setFixedHeight(iwidth * 32);
+                iheigth = iwidth * 2;
             }
-            if (g_cameraInfor[i].ImageWidth == 2688)
+
+            // 无砟轨道：已知的相机宽度沿用原来的比例（屏幕宽度按118份，肥东站调整过）；
+            // 其他宽度不在此列，沿用上面的通用规则
+            if (g_program_setInfor.ObjectType == QStringLiteral("无砟轨道"))
             {
-                labelShowImg[i]->setFixedWidth(iwidth * 21);
-                labelShowImg[i]->setFixedHeight(iwidth * 32);
-            }
-        }
-        else if (g_program_setInfor.ObjectType != QStringLiteral("无砟轨道"))
-        {
-            int iwidth = mRect.width() / g_program_setInfor.CameraNumber - 1;
-            int iheigth = iwidth;
-            if (g_program_setInfor.Set_show_WH == 0) // 1代表手动设置，0代表自动设置
-            {
+                const int unit = mRect.width() / 118;
                 if (g_cameraInfor[i].ImageWidth == 4096)
                 {
-                    iheigth = iwidth;
+                    iwidth = unit * 32;
+                    iheigth = unit * 32;
                 }
-                if (g_cameraInfor[i].ImageWidth == 2048)
+                else if (g_cameraInfor[i].ImageWidth == 2048)
                 {
-                    iheigth = iwidth * 2;
+                    iwidth = unit * 16;
+                    iheigth = unit * 32;
+                }
+                else if (g_cameraInfor[i].ImageWidth == 2688)
+                {
+                    iwidth = unit * 21;
+                    iheigth = unit * 32;
                 }
             }
-            else if (g_program_setInfor.Set_show_WH == 1)
-            {
-                iheigth = g_program_setInfor.Set_show_H;
-                iwidth = g_program_setInfor.Set_show_W;
-            }
-            labelShowImg[i]->setFixedHeight(iheigth);
-            labelShowImg[i]->setFixedWidth(iwidth);
         }
+        else if (g_program_setInfor.Set_show_WH == 1) // 手动设置：所有对象类型都生效
+        {
+            iheigth = g_program_setInfor.Set_show_H;
+            iwidth = g_program_setInfor.Set_show_W;
+        }
+        labelShowImg[i]->setFixedHeight(iheigth);
+        labelShowImg[i]->setFixedWidth(iwidth);
         midLayout->addWidget(labelShowImg[i]);
     }
 
@@ -500,7 +502,6 @@ TunnelDetection::TunnelDetection(QWidget* parent)
         const int gdPanelWidth = qBound(400, screenWidth - CamLayout_width * 2 - 36, 650);
         gd_groupBox->setMaximumWidth(gdPanelWidth);
         gd_groupBox->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-        gd_groupBox->setMinimumHeight(330);
         gd_groupBox->setLayout(gd2Layout);
         downLayout->addWidget(gd_groupBox);
     }
@@ -510,6 +511,37 @@ TunnelDetection::TunnelDetection(QWidget* parent)
     ui->graphicsView->setFixedWidth(500); // 1200是个固定数
     //	ui->graphicsView->setMinimumWidth(1200);//
     //	downLayout->addWidget(ui->graphicsView);
+
+    // 防止上下区域重叠：显示区域是固定尺寸，如果 “显示区域高度 + 下方区域最小高度” 超过屏幕可用高度，
+    // 布局只能压缩，下方的行车信息/位置信息/控制面板就会盖住显示区域。
+    // 这里按屏幕可用高度计算显示区域允许的最大高度，超出时等比例缩小（图像是按label尺寸拉伸显示的，必须保持宽高比）。
+    if (g_program_setInfor.Set_show_WH != 1) // 手动设置的宽高以用户设置为准
+    {
+        const int availH = QGuiApplication::primaryScreen()->availableGeometry().height();
+        int toolBarH = 0;
+        QToolBar *bars[] = {loadToolBar, moduleToolBar, systemToolBar};
+        for (QToolBar *tb : bars)
+        {
+            if (tb != nullptr)
+                toolBarH = qMax(toolBarH, tb->sizeHint().height());
+        }
+        const int kFrameReserve = 40; // 窗口标题栏及边框
+        const int reservedH = kFrameReserve + menuBar()->sizeHint().height() + toolBarH +
+                              statusBar()->sizeHint().height() + upLayout->sizeHint().height() +
+                              downLayout->minimumSize().height() + fullLayout->spacing() * 2 + 6;
+        const int maxShowH = qMax(150, availH - reservedH);
+        for (int i = 0; i < g_program_setInfor.CameraNumber; i++)
+        {
+            const int h = labelShowImg[i]->maximumHeight(); // 固定尺寸：min==max
+            const int w = labelShowImg[i]->maximumWidth();
+            if (h > maxShowH && h > 0)
+            {
+                labelShowImg[i]->setFixedHeight(maxShowH);
+                labelShowImg[i]->setFixedWidth(qMax(50, w * maxShowH / h));
+            }
+        }
+        qDebug() << "show area max height:" << maxShowH << "avail:" << availH << "reserved:" << reservedH;
+    }
 
     fullLayout->addLayout(downLayout, 1);   // stretch=1，占据所有剩余空间
 

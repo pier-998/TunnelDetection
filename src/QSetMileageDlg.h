@@ -25,6 +25,7 @@ public:
     double m_dStartMil;          // 带设定的初始里程值
 
     void initStart();
+    void applyObjectType(); // 按对象类型(无砟轨道/其他)设置默认里程模式
     void setMilDir(QString strMilDir);
     QString m_setMilDir = QStringLiteral("增加");
 private slots:
