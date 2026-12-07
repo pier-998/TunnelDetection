@@ -2411,6 +2411,96 @@ QString TunnelDetection::evaluateCoverage(int idx, double startRec, double endRe
     raiseMileageAlarm(idx, text);
     return text;
 }
+// 手动采集停止时：对比本次采集的GYK里程范围与台账隧道范围，不一致只做提醒（不影响已存数据）。
+// 目标隧道：操作者在表格里选中了隧道（手动采集且未启动自动模式）则只核对该隧道；
+// 否则核对里程范围内涉及到的所有台账隧道。
+void TunnelDetection::evaluateManualCoverage(double startRec, double endRec, int resyncAtStart)
+{
+    if (gtunnel_ledger_struct.empty())
+        return; // 没加载台账，无从比较
+    if (startRec <= 0.0 && endRec <= 0.0)
+        return; // GYK里程无效（未建立基准）
+    const double kTolKm = 0.010; // 10m容差：手动按键本身有延迟
+    const double lo = std::min(startRec, endRec);
+    const double hi = std::max(startRec, endRec);
+    const bool inc = (m_strMilDir == QStringLiteral("增加"));
+
+    std::vector<int> targets;
+    const bool selected = (!m_manualOverride && m_idx >= 0 &&
+                           m_idx < static_cast<int>(gtunnel_ledger_struct.size()));
+    if (selected)
+    {
+        targets.push_back(m_idx);
+    }
+    else
+    {
+        for (size_t i = 0; i < gtunnel_ledger_struct.size(); ++i)
+        {
+            const tunnel_data_struct& td = gtunnel_ledger_struct.at(i);
+            const double tl = std::min(td.tunnel_startMil, td.tunnel_endMil);
+            const double th = std::max(td.tunnel_startMil, td.tunnel_endMil);
+            if (hi > tl && lo < th) targets.push_back(static_cast<int>(i)); // 与本次范围有重叠
+        }
+    }
+
+    if (targets.empty())
+    {
+        // 本次采集范围没碰到任何台账隧道：给出最近的隧道，提示GYK里程可能不准
+        double best = 1e9; int bestIdx = -1;
+        for (size_t i = 0; i < gtunnel_ledger_struct.size(); ++i)
+        {
+            const tunnel_data_struct& td = gtunnel_ledger_struct.at(i);
+            const double tl = std::min(td.tunnel_startMil, td.tunnel_endMil);
+            const double th = std::max(td.tunnel_startMil, td.tunnel_endMil);
+            const double d = (hi <= tl) ? (tl - hi) : (lo - th);
+            if (d < best) { best = d; bestIdx = static_cast<int>(i); }
+        }
+        if (bestIdx >= 0)
+        {
+            const tunnel_data_struct& td = gtunnel_ledger_struct.at(bestIdx);
+            raiseMileageAlarm(-1, QStringLiteral("本次手动采集的GYK里程范围 %1~%2 km 不在台账任何隧道范围内（最近：隧道 %3 %4，相距约%5米），GYK里程可能不准，请核对")
+                                      .arg(lo, 0, 'f', 3).arg(hi, 0, 'f', 3)
+                                      .arg(td.tunnelNumber, td.tunnelName).arg(qRound(best * 1000)));
+        }
+        return;
+    }
+
+    for (int idx : targets)
+    {
+        const tunnel_data_struct& td = gtunnel_ledger_struct.at(idx);
+        const double tl = std::min(td.tunnel_startMil, td.tunnel_endMil);
+        const double th = std::max(td.tunnel_startMil, td.tunnel_endMil);
+        QStringList issues;
+        if (!(hi > tl && lo < th))
+        {
+            const double d = (hi <= tl) ? (tl - hi) : (lo - th);
+            issues << QStringLiteral("本次采集的GYK里程范围 %1~%2 km 完全不在该隧道台账范围（%3~%4 km）内，相距约%5米")
+                          .arg(lo, 0, 'f', 3).arg(hi, 0, 'f', 3).arg(tl, 0, 'f', 3).arg(th, 0, 'f', 3)
+                          .arg(qRound(d * 1000));
+        }
+        else
+        {
+            const double lowGap = lo - tl;  // >0：小里程端没录到
+            const double highGap = th - hi; // >0：大里程端没录到
+            // 里程增加时小里程端是入口，里程减小时大里程端是入口
+            if (lowGap > kTolKm)
+                issues << QStringLiteral("%1段约%2米未录到（采集里程最%3到 %4 km，隧道%5里程 %6 km）")
+                              .arg(inc ? QStringLiteral("入口") : QStringLiteral("出口"))
+                              .arg(qRound(lowGap * 1000)).arg(QStringLiteral("小"))
+                              .arg(lo, 0, 'f', 3).arg(QStringLiteral("小里程端")).arg(tl, 0, 'f', 3);
+            if (highGap > kTolKm)
+                issues << QStringLiteral("%1段约%2米未录到（采集里程最%3到 %4 km，隧道%5里程 %6 km）")
+                              .arg(inc ? QStringLiteral("出口") : QStringLiteral("入口"))
+                              .arg(qRound(highGap * 1000)).arg(QStringLiteral("大"))
+                              .arg(hi, 0, 'f', 3).arg(QStringLiteral("大里程端")).arg(th, 0, 'f', 3);
+        }
+        if (m_gykResyncTotal != resyncAtStart)
+            issues << QStringLiteral("采集期间GYK里程发生%1次校正跳变，请核对数据范围")
+                          .arg(m_gykResyncTotal - resyncAtStart);
+        if (!issues.isEmpty())
+            raiseMileageAlarm(idx, issues.join(QStringLiteral("；")));
+    }
+}
 // 里程已经越过隧道（状态变为已检测），但本机没有采集过它（例如GYK里程突然跳过隧道）
 void TunnelDetection::checkMissedTunnels(double mil)
 {
@@ -2459,7 +2549,8 @@ void TunnelDetection::raiseMileageAlarm(int idx, const QString& text)
         QTableWidgetItem *result = ui->tableWidget->item(idx, icow_table_result);
         if (result) result->setToolTip(stored);
     }
-    const QString msg = QStringLiteral("【里程异常】隧道 %1：%2").arg(name, text);
+    const QString msg = name.isEmpty() ? QStringLiteral("【里程异常】%1").arg(text)
+                                       : QStringLiteral("【里程异常】隧道 %1：%2").arg(name, text);
     qWarning() << msg;
     statusbar->showMessage(msg);
     QApplication::beep();
@@ -3481,8 +3572,9 @@ void TunnelDetection::updateAutoExposureContext()
                     ? m_dmil_GYK_Cor : m_dmil_GYK;
                 const bool increasing = (m_strMilDir == QStringLiteral("增加"));
                 // 自动曝光只在“洞内有效区间”调整：入口后 AutoExposureEnterM 米开始，出口前 AutoExposureExitM 米停止。
-                // 洞口附近（含存储提前量/延后量覆盖的洞外段）和洞外一律保持上一次的曝光不变，
-                // 避免洞外全黑时曝光一路拉高，导致刚进洞2-3秒过曝。
+                // 收缩区间之外（洞外、洞口附近、存储提前量/延后量覆盖的洞外段）为 Hold 阶段，不调整曝光，
+                // 避免GYK里程偏前时在洞外全黑画面里把曝光一路拉高，导致刚进洞2-3秒过曝。
+                // 进入/离开有效区间时，QShowThd 会预置“洞内记忆曝光”（首次为Config基准）。
                 const double enterKm = std::max(0, g_program_setInfor.AutoExposureEnterM) / 1000.0;
                 const double exitKm = std::max(0, g_program_setInfor.AutoExposureExitM) / 1000.0;
                 double lo = tunnel.tunnel_startMil; // 小里程端
@@ -3494,7 +3586,7 @@ void TunnelDetection::updateAutoExposureContext()
                     // 把隧道区间向内收缩后交给原有判断；区间外的阶段沿用原逻辑（不调整曝光）
                     context.phase = tunnelExposurePhase(mileage, lo, hi, increasing);
                 }
-                // 否则：隧道太短（不足入口+出口偏移之和），整条隧道不自动调整，沿用进洞前的曝光
+                // 否则：隧道太短（不足入口+出口偏移之和），整条隧道不自动调整（Hold），使用会话开始时预置的曝光
             }
         }
         else
@@ -3616,6 +3708,8 @@ void TunnelDetection::startAcqActionSlot()
         }
         m_manualAcqActive = true;
         m_manualOverride = overrideInAuto;
+        m_manualStartMil = currentMileage();
+        m_manualStartResync = m_gykResyncTotal;
         unsigned exposureMask = 0;
         for (int i = 0; i < g_program_setInfor.CameraNumber; ++i)
             if (m_pCamera[i] != NULL && g_isSave[i].load()) exposureMask |= 1u << i;
@@ -3638,8 +3732,12 @@ void TunnelDetection::startAcqActionSlot()
         // 手动采集记录本机全部相机：自动模式结束后 isWork 可能被清零，这里恢复，避免“本机未匹配到工作相机”
         for (int i = 0; i < g_program_setInfor.CameraNumber; ++i)
             g_cameraInfor[i].isWork = 1;
+        if (m_idx >= 0 && m_idx < static_cast<int>(m_tunnelAlarm.size()))
+            m_tunnelAlarm[m_idx].clear(); // 本次手动采集重新核对，清掉该隧道以前的提示
         m_manualAcqActive = true;
         m_manualOverride = false;
+        m_manualStartMil = currentMileage();
+        m_manualStartResync = m_gykResyncTotal;
         if (!startSaveImage(td.tunnelNumber, td.tunnelName))
         {
             m_manualAcqActive = false;
@@ -3872,6 +3970,8 @@ void TunnelDetection::stopAcqActionSlot()
         if (m_pSaveImg[i] != NULL) m_pSaveImg[i]->StopSave();
     }
 
+    // 手动采集停止：核对本次GYK里程范围与台账隧道范围，不一致则提醒（先于写台账，提示会进“数据备注”）
+    evaluateManualCoverage(m_manualStartMil, currentMileage(), m_manualStartResync);
     // 写一行csv（自动模式下的手动覆盖不属于任何台账隧道，不写台账行，避免写入上一个隧道的信息）
     if (!m_manualOverride)
         writeCsv();

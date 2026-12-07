@@ -256,6 +256,10 @@ public:
      double m_autoStartMil = 0.0;         // 本次自动存储的开始里程
      int m_autoStartResync = 0;           // 开始存储时的GYK校正次数
      QPointer<QMessageBox> m_alarmBox;    // 当前显示的提示窗（避免弹窗堆叠）
+     // ---- 手动采集：停止时提醒GYK里程与台账里程不一致 ----
+     void evaluateManualCoverage(double startRec, double endRec, int resyncAtStart);
+     double m_manualStartMil = 0.0;       // 手动开始采集时的里程
+     int m_manualStartResync = 0;         // 手动开始采集时的GYK校正次数
      void updateAutoExposureContext();
      void beginAutoExposureSession(unsigned cameraMask);
      void endAutoExposureSession();
