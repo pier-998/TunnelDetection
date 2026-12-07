@@ -1,5 +1,6 @@
 #pragma once
 #include <QElapsedTimer>
+#include <QPointer>
 #include "ui_TunnelDetection.h"
 #include "Globals.h"
 #include "QSimpleLed.h"
@@ -161,6 +162,7 @@ public:
      int m_gykCandCnt = 0;                   // 候选里程连续一致的次数
      QElapsedTimer m_gykCandTimer;
      int m_gykRejectTotal = 0;               // 累计丢弃次数（调试用）
+     int m_gykResyncTotal = 0;               // GYK里程校正跳变（重建基准）累计次数
 
      /////////自动模式///////////////////////////////////////////////////////////////
      int find_tunnel_idxII();                       //
@@ -221,7 +223,7 @@ public:
 
      void auto_mode_slots(); // 自动模式下，更新列表控件
      bool auto_start_acq_slots(int idx);
-     void auto_stop_acq_slots(int idx);
+     void auto_stop_acq_slots(int idx, bool checkCoverage = true);
      void auto_show_slots(int irow, QString strText);
 
      void tableContexMenuRequested(const QPoint &pos);
@@ -242,6 +244,18 @@ public:
      bool m_mapResolved = false;     // 本次相机映射已按台账/行别/车头朝向解析出配置串
      bool m_mapAnyOn = false;        // 配置串里至少有一台相机为工作状态
      bool m_mapNameParseOk = true;   // 本机所有相机名都能解析出相机编号
+     // ---- GYK里程与台账里程不一致提示 ----
+     double currentMileage() const;                                   // 当前用于判断的里程(km)
+     QString evaluateCoverage(int tunnelIdx, double startRec, double endRec, int resyncAtStart); // 存储里程是否覆盖台账隧道范围
+     void checkMissedTunnels(double mil);                             // 里程已越过但本机未采集的隧道
+     void raiseMileageAlarm(int tunnelIdx, const QString& text);      // 主动提示：标橙+状态栏+蜂鸣+非模态弹窗
+     bool isMileageAlarmRow(int row) const;
+     std::vector<QString> m_tunnelAlarm;  // 每个隧道的里程提示（空=正常）
+     std::vector<char> m_tunnelHandled;   // 每个隧道本次自动模式是否已被处理（已存储/本机跳过）
+     bool m_missBaselineDone = false;     // 漏录检查基准：首次得到有效里程时，此前已过的隧道不算漏录
+     double m_autoStartMil = 0.0;         // 本次自动存储的开始里程
+     int m_autoStartResync = 0;           // 开始存储时的GYK校正次数
+     QPointer<QMessageBox> m_alarmBox;    // 当前显示的提示窗（避免弹窗堆叠）
      void updateAutoExposureContext();
      void beginAutoExposureSession(unsigned cameraMask);
      void endAutoExposureSession();
