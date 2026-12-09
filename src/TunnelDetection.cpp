@@ -4,6 +4,9 @@
 #include <QApplication>
 #include <QCloseEvent>
 #include <QKeyEvent>
+#include <QPainter>
+#include <QApplication>
+#include <QPixmap>
 #include <QRegularExpression>
 #include <algorithm>
 #include <vector>
@@ -586,6 +589,9 @@ TunnelDetection::TunnelDetection(QWidget* parent)
     QTimer* exposureContextTimer = new QTimer(this);
     connect(exposureContextTimer, &QTimer::timeout, this, &TunnelDetection::updateAutoExposureContext);
     exposureContextTimer->start(100);
+    // 菜单/工具栏按钮状态联动：定时兜底刷新，保证任何路径结束采集/自动模式后按钮状态都正确
+    connect(exposureContextTimer, &QTimer::timeout, this, &TunnelDetection::updateAcqActionStates);
+    updateAcqActionStates();
 
     // 程序启动时就自动执行的功能模块
     // GYK里程获取，串口接收
@@ -723,6 +729,8 @@ void TunnelDetection::DefaultIniFile()
     writeToXmlElement(ProInforElement, "ShowThdTime", QString::number(g_program_setInfor.ShowThdTime, 10).toStdString().c_str());
     writeToXmlElement(ProInforElement, "rukouThreshold", QString::number(g_program_setInfor.rukouThreshold, 10).toStdString().c_str());
     writeToXmlElement(ProInforElement, "chukouThreshold", QString::number(g_program_setInfor.chukouThreshold, 10).toStdString().c_str());
+    writeToXmlElement(ProInforElement, "AutoExposureEnterM", QString::number(g_program_setInfor.AutoExposureEnterM, 10).toStdString().c_str());
+    writeToXmlElement(ProInforElement, "AutoExposureExitM", QString::number(g_program_setInfor.AutoExposureExitM, 10).toStdString().c_str());
     writeToXmlElement(ProInforElement, "GYKPosValue", QString::number(g_program_setInfor.GYKPosValue, 10).toStdString().c_str());
     writeToXmlElement(ProInforElement, "GYK0_or_COR1", QString::number(g_program_setInfor.GYK0_or_COR1, 10).toStdString().c_str());
     writeToXmlElement(ProInforElement, "DebugTimmerSwitch", QString::number(g_program_setInfor.DebugTimmerSwitch, 10).toStdString().c_str());
@@ -853,6 +861,10 @@ bool TunnelDetection::LoadIniFile()
         g_program_setInfor.rukouThreshold = QString(genElement->FirstChildElement("rukouThreshold")->FirstChild()->Value()).toInt();
     if ((genElement->FirstChildElement("chukouThreshold") != NULL) && (genElement->FirstChildElement("chukouThreshold")->FirstChild() != NULL))
         g_program_setInfor.chukouThreshold = QString(genElement->FirstChildElement("chukouThreshold")->FirstChild()->Value()).toInt();
+    if ((genElement->FirstChildElement("AutoExposureEnterM") != NULL) && (genElement->FirstChildElement("AutoExposureEnterM")->FirstChild() != NULL))
+        g_program_setInfor.AutoExposureEnterM = QString(genElement->FirstChildElement("AutoExposureEnterM")->FirstChild()->Value()).toInt();
+    if ((genElement->FirstChildElement("AutoExposureExitM") != NULL) && (genElement->FirstChildElement("AutoExposureExitM")->FirstChild() != NULL))
+        g_program_setInfor.AutoExposureExitM = QString(genElement->FirstChildElement("AutoExposureExitM")->FirstChild()->Value()).toInt();
     if ((genElement->FirstChildElement("GYKPosValue") != NULL) && (genElement->FirstChildElement("GYKPosValue")->FirstChild() != NULL))
         g_program_setInfor.GYKPosValue = QString(genElement->FirstChildElement("GYKPosValue")->FirstChild()->Value()).toInt();
     if ((genElement->FirstChildElement("GYK0_or_COR1") != NULL) && (genElement->FirstChildElement("GYK0_or_COR1")->FirstChild() != NULL))
@@ -1033,6 +1045,31 @@ void TunnelDetection::createActions()
     autoModelAction->setStatusTip(QStringLiteral("自动模式"));
     connect(autoModelAction, SIGNAL(triggered()), this, SLOT(autoModelActionSlot()));
 
+    // 3.1.1停止自动模式：图标 = 自动模式图标 + 右下角红色停止角标（无需新增资源文件）
+    {
+        QPixmap pm = QPixmap(":/images/auto.png");
+        if (pm.isNull())
+        {
+            pm = QPixmap(64, 64);
+            pm.fill(Qt::transparent);
+        }
+        pm = pm.scaled(64, 64, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        QPainter painter(&pm);
+        painter.setRenderHint(QPainter::Antialiasing);
+        const QRect badge(pm.width() - 30, pm.height() - 30, 28, 28);
+        painter.setPen(QPen(Qt::white, 2));
+        painter.setBrush(QColor(220, 40, 40));
+        painter.drawEllipse(badge);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(Qt::white);
+        painter.drawRect(badge.adjusted(8, 8, -8, -8));
+        painter.end();
+        stopAutoModelAction = new QAction(QIcon(pm), QStringLiteral("&停止自动模式"), this);
+        stopAutoModelAction->setStatusTip(QStringLiteral("停止自动模式（可重新启动；手动采集不受影响）"));
+        stopAutoModelAction->setEnabled(false);
+        connect(stopAutoModelAction, SIGNAL(triggered()), this, SLOT(stopAutoModelActionSlot()));
+    }
+
     // 3.2初始化
     connectAction = new QAction(QIcon(":/images/connect.ico"), QStringLiteral("&连接"), this);
     connectAction->setStatusTip(QStringLiteral("连接"));
@@ -1079,6 +1116,7 @@ void TunnelDetection::createMenus()
     // 系统菜单
     mysystemMenu = menuBar()->addMenu(QStringLiteral("&系统"));
     mysystemMenu->addAction(autoModelAction);
+    mysystemMenu->addAction(stopAutoModelAction);
     mysystemMenu->addSeparator();
     // 	mysystemMenu->addAction(connectAction);
     // 	mysystemMenu->addAction(disConnectAction);
@@ -1112,6 +1150,7 @@ void TunnelDetection::createToolbars()
     systemToolBar->setMovable(false);                   // 设置工具栏不可移动
     systemToolBar->setIconSize(QSize(64, 64));          // 设置图标大小
     systemToolBar->addAction(autoModelAction);
+    systemToolBar->addAction(stopAutoModelAction);
     //	systemToolBar->addAction(connectAction);
     //	systemToolBar->addAction(disConnectAction);
     systemToolBar->addAction(startAcqAction);
@@ -1601,6 +1640,13 @@ bool TunnelDetection::acceptGykMileage(double newMilKm)
     {
         qDebug() << "GYK里程重新建立基准:" << QString::number(newMilKm, 'f', 3)
                  << "原基准:" << QString::number(m_gykLastMil, 'f', 3);
+        if (m_gykHasBase)
+        {
+            ++m_gykResyncTotal;
+            if (statusbar != NULL)
+                statusbar->showMessage(QStringLiteral("GYK里程发生校正跳变：%1 → %2 km，已重建里程基准，请留意隧道里程判断")
+                                           .arg(m_gykLastMil, 0, 'f', 3).arg(newMilKm, 0, 'f', 3));
+        }
         m_gykHasBase = true;
         m_gykLastMil = newMilKm;
         m_gykLastTimer.restart();
@@ -1749,137 +1795,147 @@ void TunnelDetection::readData()
 }
 void TunnelDetection::gyk_readData()
 {
-    // 处理接收到的数据
-    // 解析出实时里程和速度
-    // 正常数据帧长172字节
-    // 1002005011000100050038006701000000000000000000000000000017000000000000000000010000cf39c005129c526100000006040000ff5d19115f002000020000000000002bfd2a082232630100007efc0b1003
-    // 100200501100010005003800670080002020202000000bd50309a500530005000000000000002ee200683930009f20a86146000020040c1010048748065f0020000200000009c97a0715071c3109e901000040517c1003100200129100a500020122ea0000033e0009a5001010781003
-    bool milOk = false; // 本帧里程是否被采纳
-    QByteArray recvData = serialPort->readAll();
-    //	qDebug() << "Received1:" << recvData.toHex();
-    int recv_length = recvData.size();
-    // 	qDebug() << "Length using size1(): " << recv_length;
-    responseData += recvData;
-    int response_length = responseData.size();
-    // 	qDebug() << "Received2:" << responseData.toHex();
-    // 	qDebug() << "Length using size2(): " << response_length;
-
-    QByteArray ba; // 数据帧头1002
-    ba.resize(2);  // 设置字节数组的大小
-    ba[0] = 0x10;  // 赋值
-    ba[1] = 0x02;
-
-    int startPos = responseData.indexOf(ba);
-    if (startPos == -1) // 没有帧头
-    {
+    // 报文格式（DLE转义，样本见 baowen.txt）：
+    //   10 02 | 长度(2字节，大端) | 类型 | 数据... | 10 03
+    //   数据里的 0x10 一律发成 10 10；所以只有“不属于 10 10 转义”的 10 03 才是帧尾。
+    //   例如数据里的 0x10 0x03 会发成 10 10 03，其中“10 03”是数据而不是帧尾。
+    //   （旧版直接 indexOf("1003") 会把它误判为帧尾，帧被截成不足80字节后被整帧丢弃，
+    //    于是这类车的里程/速度一直是0。）
+    //   长度字段 = 类型字节起到帧尾前的字节数（去转义后），即 去转义内容总长 = 长度+2。
+    //   帧类型0x11的长帧里含时间/速度/公里标；类型0x91等短帧不含里程，直接忽略。
+    responseData += serialPort->readAll();
+    if (responseData.size() > 4096) // 防止异常数据无限增长
         responseData.clear();
-        return;
-    }
-    QByteArray wei; // 尾巴1003
-    wei.resize(2);  // 设置字节数组的大小
-    wei[0] = 0x10;  // 赋值
-    wei[1] = 0x03;
 
-    int stopPos = responseData.indexOf(wei);
-    if (stopPos == -1) // 没有帧尾
+    const int n = responseData.size();
+    int i = 0;
+    int consumed = 0;      // 已处理完、可丢弃的字节数
+    int frameStart = -1;   // 当前帧头位置，-1表示不在帧内
+    QByteArray payload;    // 去转义后的帧内容（不含 10 02 / 10 03）
+
+    while (i < n)
     {
-        return;
-    }
-
-    // 此时既有有帧头，也有帧尾
-    qDebug() << "Received org:" << responseData.toHex();
-    qDebug() << "Length using size(): " << response_length;
-
-    // 有头有尾，就截取
-    QByteArray baohan_tou_wei_Data = responseData.mid(startPos, stopPos + 1 + 3);
-    responseData = baohan_tou_wei_Data;
-    qDebug() << "Received jiequ:" << responseData.toHex();
-    qDebug() << "Length using size(): " << responseData.size();
-
-    // 通过帧定义长度判断一下，不符合的清除，重新接收
-    if (responseData.size() < 80) // 协议给的帧85,86？
-    {
-        responseData.clear();
-        return;
-    }
-    QByteArray dle; // DLE判断1010
-    dle.resize(2);
-    dle[0] = 0x10;
-    dle[1] = 0x10;
-
-    int fromStartPos = 0;
-    while (1)
-    {
-        int startPos_dle = responseData.indexOf(dle, fromStartPos);
-        if (startPos_dle == -1)
+        const unsigned char b = static_cast<unsigned char>(responseData.at(i));
+        if (frameStart < 0)
         {
-            break;
-        }
-        // 去掉一个DLE（10）
-        responseData.remove(startPos_dle, 1);
-        qDebug() << "Received del DLE:" << responseData.toHex();
-        qDebug() << "Length using size(): " << responseData.size();
-
-        fromStartPos = startPos_dle + 1;
-    }
-    //	if (startPos != -1)
-    {
-        //	startPos = responseData.indexOf(ba);
-        QByteArray baohan_tou_Data = responseData; // responseData.mid(startPos, responseData.length() - startPos);
-        qDebug() << "Received lijc:" << baohan_tou_Data.toHex();
-        qDebug() << "Length using size(): " << baohan_tou_Data;
-
-        QByteArray shijian = baohan_tou_Data.mid(45, 4);    // 第46字节，长度4个
-        QByteArray sudu = baohan_tou_Data.mid(49, 3);       // 第50字节，长度3个
-        QByteArray gonglibiao = baohan_tou_Data.mid(57, 3); // 第58字节，长度3个
-
-        qDebug() << "Received time:" << shijian.toHex();
-        qDebug() << "Received speed:" << sudu.toHex();
-        qDebug() << "Received mil:" << gonglibiao.toHex();
-
-        // 恢复公里标数值
-        QByteArray milByteArray;
-        milByteArray = gonglibiao.mid(2, 1) + gonglibiao.mid(1, 1) + gonglibiao.mid(0, 1);
-        qDebug() << "Received:" << gonglibiao.toHex();
-
-        // 去掉B23和B22
-        milByteArray[0] = milByteArray[0] & 0x3F;
-        milByteArray[1] = milByteArray[1] & 0xFF;
-        milByteArray[2] = milByteArray[2] & 0xFF;
-        qDebug() << "Received:" << milByteArray.toHex();
-
-        // 界面刷新显示里程
-        bool ok;
-        int value1 = milByteArray.toHex().toInt(&ok, 16);
-        double m_dmil_GYK_tmp = value1 / 1000.0;
-        //	qDebug() << "Received:" << m_dmil_GYK_tmp;
-
-        // 过滤不正常的gyk里程：与上次采纳值相比，超出时速0-120km/h可能走过的距离，视为跳变，不采纳
-        milOk = acceptGykMileage(m_dmil_GYK_tmp);
-        if (milOk)
-        {
-            m_dmil_GYK = m_dmil_GYK_tmp;
+            // 帧外：只找帧头 10 02
+            if (b != 0x10)
+            {
+                ++i;
+                consumed = i;
+                continue;
+            }
+            if (i + 1 >= n)
+                break; // 只收到半个DLE，等后续字节
+            if (static_cast<unsigned char>(responseData.at(i + 1)) == 0x02)
+            {
+                frameStart = i;
+                payload.clear();
+                i += 2;
+            }
+            else
+            {
+                ++i;
+                consumed = i;
+            }
+            continue;
         }
 
-        if (milOk) m_dmil_GYK_his = m_dmil_GYK;
+        // 帧内
+        if (b != 0x10)
+        {
+            payload.append(static_cast<char>(b));
+            ++i;
+            if (payload.size() > 1024) // 异常超长，丢弃本帧
+            {
+                frameStart = -1;
+                consumed = i;
+            }
+            continue;
+        }
+        if (i + 1 >= n)
+            break; // 等后续字节
+        const unsigned char nb = static_cast<unsigned char>(responseData.at(i + 1));
+        if (nb == 0x10) // 转义的数据字节 0x10
+        {
+            payload.append(static_cast<char>(0x10));
+            i += 2;
+        }
+        else if (nb == 0x03) // 真正的帧尾
+        {
+            i += 2;
+            consumed = i;
+            frameStart = -1;
 
-        // 恢复速度数值
-        QByteArray speedByteArray;
-        speedByteArray = sudu.mid(2, 1) + sudu.mid(1, 1) + sudu.mid(0, 1);
-        speedByteArray[0] = speedByteArray[0] & 0x00;
-        speedByteArray[1] = speedByteArray[1] & 0x03;
-        speedByteArray[2] = speedByteArray[2] & 0xFF;
+            // ---- 一帧完整：校验并解析 ----
+            if (payload.size() < 4)
+                continue;
+            const int lenField = (static_cast<unsigned char>(payload.at(0)) << 8) |
+                                 static_cast<unsigned char>(payload.at(1));
+            if (payload.size() != lenField + 2)
+            {
+                qWarning() << "GYK frame length mismatch, drop. field:" << lenField
+                           << "actual:" << payload.size() << payload.toHex();
+                continue;
+            }
+            // 还原成带 10 02 / 10 03 的完整帧，沿用原来的字节偏移
+            QByteArray frame;
+            frame.append(static_cast<char>(0x10));
+            frame.append(static_cast<char>(0x02));
+            frame.append(payload);
+            frame.append(static_cast<char>(0x10));
+            frame.append(static_cast<char>(0x03));
+            if (frame.size() < 60) // 短帧（如类型0x91）不含里程，忽略
+                continue;
 
-        // 界面刷新显示速度
-        bool ok1;
-        int spd = speedByteArray.toHex().toInt(&ok1, 16);
-        if (milOk) m_dspeed_GYK = spd; // 跳变帧的速度同样不采纳
-        //	ui.lcdNumber_spe->display(m_dspeed_GYK);
-        qDebug() << "Received speed :" << m_dspeed_GYK;
+            QByteArray shijian = frame.mid(45, 4);    // 第46字节，长度4个
+            QByteArray sudu = frame.mid(49, 3);       // 第50字节，长度3个
+            QByteArray gonglibiao = frame.mid(57, 3); // 第58字节，长度3个
+
+            // 恢复公里标数值（小端3字节，去掉B23和B22）
+            QByteArray milByteArray = gonglibiao.mid(2, 1) + gonglibiao.mid(1, 1) + gonglibiao.mid(0, 1);
+            milByteArray[0] = milByteArray[0] & 0x3F;
+            const int value1 = milByteArray.toHex().toInt(nullptr, 16);
+            const double m_dmil_GYK_tmp = value1 / 1000.0;
+
+            // 恢复速度数值
+            QByteArray speedByteArray = sudu.mid(2, 1) + sudu.mid(1, 1) + sudu.mid(0, 1);
+            speedByteArray[0] = speedByteArray[0] & 0x00;
+            speedByteArray[1] = speedByteArray[1] & 0x03;
+            const int spd = speedByteArray.toHex().toInt(nullptr, 16);
+
+            qDebug() << "GYK frame time:" << shijian.toHex() << "speed:" << spd
+                     << "mil:" << QString::number(m_dmil_GYK_tmp, 'f', 3);
+
+            // 过滤不正常的gyk里程：与上次采纳值相比，超出时速0-120km/h可能走过的距离，视为跳变，不采纳
+            if (acceptGykMileage(m_dmil_GYK_tmp))
+            {
+                m_dmil_GYK = m_dmil_GYK_tmp;
+                m_dmil_GYK_his = m_dmil_GYK;
+                m_dspeed_GYK = spd; // 跳变帧的速度同样不采纳
+                m_milDirect->SetZero(); // 丢弃帧不清零脉冲，修正里程继续基于上次有效GYK累加
+            }
+        }
+        else if (nb == 0x02) // 帧内又出现帧头：上一帧不完整，丢弃，从这里重新开始
+        {
+            frameStart = i;
+            payload.clear();
+            i += 2;
+        }
+        else // 非法转义序列：丢弃本帧
+        {
+            qWarning() << "GYK invalid DLE sequence, drop frame";
+            frameStart = -1;
+            i += 2;
+            consumed = i;
+        }
     }
-    responseData.clear();
-    //	serialPort->clear(); //清空缓存区
-    if (milOk) m_milDirect->SetZero(); // 丢弃帧不清零脉冲，修正里程继续基于上次有效GYK累加
+
+    // 保留尚未收完的数据（半个帧/半个DLE），其余丢弃
+    if (frameStart >= 0)
+        responseData = responseData.mid(frameStart);
+    else
+        responseData = responseData.mid(consumed);
 }
 void TunnelDetection::timerUpDateprogress()
 {
@@ -2151,6 +2207,8 @@ bool TunnelDetection::initCamera(int iSumNum)
 //////自动模式工作////////////////////////////////////////////////////////////////////
 void TunnelDetection::autoModelActionSlot()
 {
+    if (!autoModelAction->isEnabled() || timerprogress_auto->isActive() || m_manualAcqActive)
+        return;
     // 自动模式始终使用操作者当前看到的选项，包括仅由启动默认值勾选的情况。
     onRadioClickSlot();
     onmilRadioClickSlot();
@@ -2211,9 +2269,21 @@ void TunnelDetection::autoModelActionSlot()
 #endif
 
     // 5.自动匹配实时里程和台账里程，
+    // 每次启动自动模式都从干净状态开始（支持“停止自动模式”后再次启动）
+    save_start_flag = true;
+    save_stop_flag = false;
+    select_tunnel_flag = true;
+    myflg = true;
+    m_autoSaving = false;
+    m_autoSkipCurrent = false;
+    m_tunnelAlarm.assign(gtunnel_ledger_struct.size(), QString());
+    m_tunnelHandled.assign(gtunnel_ledger_struct.size(), 0);
+    m_missBaselineDone = false;
     timerprogress_auto->start();
     m_exposureSessionAutomatic = true;
     updateAutoExposureContext();
+    updateAcqActionStates();
+    statusbar->showMessage(QStringLiteral("自动模式已启动；可随时点击【停止自动模式】，或在自动模式下手动开始采集"));
 #if 0
 
 	//1.连接相机，显示但不存储
@@ -2230,6 +2300,283 @@ void TunnelDetection::autoModelActionSlot()
 	//（2）根据单双线和上下行，推断工作相机
 
 #endif
+}
+void TunnelDetection::stopAutoModelActionSlot()
+{
+    if (!timerprogress_auto->isActive())
+        return;
+
+    const bool inRange = (m_idx >= 0 && m_idx < static_cast<int>(gtunnel_ledger_struct.size()));
+    if (m_autoSaving)
+    {
+        QString name;
+        if (inRange)
+            name = gtunnel_ledger_struct.at(m_idx).tunnelNumber + gtunnel_ledger_struct.at(m_idx).tunnelName;
+        const QMessageBox::StandardButton answer = QMessageBox::question(
+            this, QStringLiteral("停止自动模式"),
+            QStringLiteral("当前正在自动存储：%1\n停止自动模式将同时结束本次存储并写入检测台账，确认停止吗？").arg(name),
+            QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+        if (answer != QMessageBox::Yes)
+            return;
+    }
+
+    // 先停定时器，避免停止过程中再次进入自动判断
+    timerprogress_auto->stop();
+
+    if (m_autoSaving)
+    {
+        const int idx = m_idx;
+        const double mil = (g_program_setInfor.GYK0_or_COR1 == 1) ? m_dmil_GYK_Cor : m_dmil_GYK;
+        if (idx >= 0 && idx < static_cast<int>(m_tunnelAlarm.size()))
+            m_tunnelAlarm[idx] = QStringLiteral("操作员手动停止自动模式，本隧道可能未录完整");
+        auto_stop_acq_slots(idx, false); // 停止存储并写台账（不弹覆盖提示），内部清 m_autoSaving
+        if (idx >= 0 && idx < static_cast<int>(gtunnel_ledger_struct.size()))
+            setAutoMilCell(gtunnel_ledger_struct.at(idx).ixh - 1, icow_table_emil, mil, true);
+    }
+    renew_active_camera();
+
+    // 复位自动模式状态机，便于再次启动
+    save_start_flag = true;
+    save_stop_flag = false;
+    select_tunnel_flag = true;
+    myflg = true;
+    m_autoSkipCurrent = false;
+    m_exposureSessionAutomatic = false;
+    m_idx = (g_program_setInfor.ObjectType == QStringLiteral("无砟轨道")) ? 0 : -1;
+
+    // 正在检测中的隧道行：提示自动模式已停止
+    for (size_t i = 0; i < gtunnel_ledger_struct.size(); ++i)
+    {
+        if (gtunnel_ledger_struct.at(i).status_flag == BEINGDETECTION)
+        {
+            QTableWidgetItem *item = ui->tableWidget->item(static_cast<int>(i), icow_table_result);
+            if (item) item->setText(QStringLiteral("自动模式已停止"));
+        }
+    }
+
+    updateAutoExposureContext();
+    updateAcqActionStates();
+    statusbar->showMessage(QStringLiteral("自动模式已停止；可重新点击【自动模式】，或手动采集"));
+}
+// 按当前状态启用/置灰菜单与工具栏按钮（QIcon 在禁用状态下会自动显示为灰色）
+void TunnelDetection::updateAcqActionStates()
+{
+    if (autoModelAction == NULL || stopAutoModelAction == NULL || startAcqAction == NULL ||
+        stopAcqAction == NULL || timerprogress_auto == NULL)
+        return;
+    const bool autoRunning = timerprogress_auto->isActive();
+    const bool acquiring = m_manualAcqActive || m_autoSaving;
+    autoModelAction->setEnabled(!autoRunning && !m_manualAcqActive); // 手动采集中不能启动自动模式
+    stopAutoModelAction->setEnabled(autoRunning);                    // 自动模式运行期间才能停止
+    startAcqAction->setEnabled(!acquiring);                          // 已在存储则不能重复开始
+    stopAcqAction->setEnabled(m_manualAcqActive);                    // 只能停止“手动采集”；自动存储由自动模式/停止自动模式控制
+}
+// 台账表“开始/停止存储里程”列：本机本隧道没有工作相机时，显示“本机不采集”而不是里程
+void TunnelDetection::setAutoMilCell(int row, int col, double mil, bool resetSkip)
+{
+    QTableWidgetItem *item = ui->tableWidget->item(row, col);
+    if (item)
+    {
+        item->setText(m_autoSkipCurrent ? QStringLiteral("本机不采集")
+                                        : QString::number(mil, 'f', 3));
+    }
+    if (resetSkip)
+        m_autoSkipCurrent = false;
+}
+// ===== GYK里程与台账里程不一致：主动提示 =====
+double TunnelDetection::currentMileage() const
+{
+    return (g_program_setInfor.GYK0_or_COR1 == 1) ? m_dmil_GYK_Cor : m_dmil_GYK;
+}
+bool TunnelDetection::isMileageAlarmRow(int row) const
+{
+    return row >= 0 && row < static_cast<int>(m_tunnelAlarm.size()) && !m_tunnelAlarm[row].isEmpty();
+}
+// 对比“实际开始/结束存储里程”和台账隧道范围，不覆盖则提示；返回提示文本（空=正常）
+QString TunnelDetection::evaluateCoverage(int idx, double startRec, double endRec, int resyncAtStart)
+{
+    if (idx < 0 || idx >= static_cast<int>(gtunnel_ledger_struct.size()))
+        return QString();
+    const double kTolKm = 0.002; // 2m容差，台账里程精度为米
+    const tunnel_data_struct& td = gtunnel_ledger_struct.at(idx);
+    const bool inc = (m_strMilDir == QStringLiteral("增加"));
+    const double enterMil = inc ? td.tunnel_startMil : td.tunnel_endMil; // 入口里程
+    const double exitMil = inc ? td.tunnel_endMil : td.tunnel_startMil;  // 出口里程
+    const double enterGap = inc ? (startRec - enterMil) : (enterMil - startRec); // >0：入口段没录到
+    const double exitGap = inc ? (exitMil - endRec) : (endRec - exitMil);        // >0：出口段没录到
+
+    QStringList issues;
+    if (enterGap > kTolKm)
+        issues << QStringLiteral("入口段约%1米未录到（开始存储里程%2，隧道入口里程%3）")
+                      .arg(qRound(enterGap * 1000)).arg(startRec, 0, 'f', 3).arg(enterMil, 0, 'f', 3);
+    if (exitGap > kTolKm)
+        issues << QStringLiteral("出口段约%1米未录到（停止存储里程%2，隧道出口里程%3）")
+                      .arg(qRound(exitGap * 1000)).arg(endRec, 0, 'f', 3).arg(exitMil, 0, 'f', 3);
+    if (m_gykResyncTotal != resyncAtStart)
+        issues << QStringLiteral("录制期间GYK里程发生%1次校正跳变，请核对数据范围")
+                      .arg(m_gykResyncTotal - resyncAtStart);
+    if (issues.isEmpty())
+        return QString();
+    const QString text = issues.join(QStringLiteral("；"));
+    raiseMileageAlarm(idx, text);
+    return text;
+}
+// 手动采集停止时：对比本次采集的GYK里程范围与台账隧道范围，不一致只做提醒（不影响已存数据）。
+// 目标隧道：操作者在表格里选中了隧道（手动采集且未启动自动模式）则只核对该隧道；
+// 否则核对里程范围内涉及到的所有台账隧道。
+void TunnelDetection::evaluateManualCoverage(double startRec, double endRec, int resyncAtStart)
+{
+    if (gtunnel_ledger_struct.empty())
+        return; // 没加载台账，无从比较
+    if (startRec <= 0.0 && endRec <= 0.0)
+        return; // GYK里程无效（未建立基准）
+    const double kTolKm = 0.010; // 10m容差：手动按键本身有延迟
+    const double lo = std::min(startRec, endRec);
+    const double hi = std::max(startRec, endRec);
+    const bool inc = (m_strMilDir == QStringLiteral("增加"));
+
+    std::vector<int> targets;
+    const bool selected = (!m_manualOverride && m_idx >= 0 &&
+                           m_idx < static_cast<int>(gtunnel_ledger_struct.size()));
+    if (selected)
+    {
+        targets.push_back(m_idx);
+    }
+    else
+    {
+        for (size_t i = 0; i < gtunnel_ledger_struct.size(); ++i)
+        {
+            const tunnel_data_struct& td = gtunnel_ledger_struct.at(i);
+            const double tl = std::min(td.tunnel_startMil, td.tunnel_endMil);
+            const double th = std::max(td.tunnel_startMil, td.tunnel_endMil);
+            if (hi > tl && lo < th) targets.push_back(static_cast<int>(i)); // 与本次范围有重叠
+        }
+    }
+
+    if (targets.empty())
+    {
+        // 本次采集范围没碰到任何台账隧道：给出最近的隧道，提示GYK里程可能不准
+        double best = 1e9; int bestIdx = -1;
+        for (size_t i = 0; i < gtunnel_ledger_struct.size(); ++i)
+        {
+            const tunnel_data_struct& td = gtunnel_ledger_struct.at(i);
+            const double tl = std::min(td.tunnel_startMil, td.tunnel_endMil);
+            const double th = std::max(td.tunnel_startMil, td.tunnel_endMil);
+            const double d = (hi <= tl) ? (tl - hi) : (lo - th);
+            if (d < best) { best = d; bestIdx = static_cast<int>(i); }
+        }
+        if (bestIdx >= 0)
+        {
+            const tunnel_data_struct& td = gtunnel_ledger_struct.at(bestIdx);
+            raiseMileageAlarm(-1, QStringLiteral("本次手动采集的GYK里程范围 %1~%2 km 不在台账任何隧道范围内（最近：隧道 %3 %4，相距约%5米），GYK里程可能不准，请核对")
+                                      .arg(lo, 0, 'f', 3).arg(hi, 0, 'f', 3)
+                                      .arg(td.tunnelNumber, td.tunnelName).arg(qRound(best * 1000)));
+        }
+        return;
+    }
+
+    for (int idx : targets)
+    {
+        const tunnel_data_struct& td = gtunnel_ledger_struct.at(idx);
+        const double tl = std::min(td.tunnel_startMil, td.tunnel_endMil);
+        const double th = std::max(td.tunnel_startMil, td.tunnel_endMil);
+        QStringList issues;
+        if (!(hi > tl && lo < th))
+        {
+            const double d = (hi <= tl) ? (tl - hi) : (lo - th);
+            issues << QStringLiteral("本次采集的GYK里程范围 %1~%2 km 完全不在该隧道台账范围（%3~%4 km）内，相距约%5米")
+                          .arg(lo, 0, 'f', 3).arg(hi, 0, 'f', 3).arg(tl, 0, 'f', 3).arg(th, 0, 'f', 3)
+                          .arg(qRound(d * 1000));
+        }
+        else
+        {
+            const double lowGap = lo - tl;  // >0：小里程端没录到
+            const double highGap = th - hi; // >0：大里程端没录到
+            // 里程增加时小里程端是入口，里程减小时大里程端是入口
+            if (lowGap > kTolKm)
+                issues << QStringLiteral("%1段约%2米未录到（采集里程最%3到 %4 km，隧道%5里程 %6 km）")
+                              .arg(inc ? QStringLiteral("入口") : QStringLiteral("出口"))
+                              .arg(qRound(lowGap * 1000)).arg(QStringLiteral("小"))
+                              .arg(lo, 0, 'f', 3).arg(QStringLiteral("小里程端")).arg(tl, 0, 'f', 3);
+            if (highGap > kTolKm)
+                issues << QStringLiteral("%1段约%2米未录到（采集里程最%3到 %4 km，隧道%5里程 %6 km）")
+                              .arg(inc ? QStringLiteral("出口") : QStringLiteral("入口"))
+                              .arg(qRound(highGap * 1000)).arg(QStringLiteral("大"))
+                              .arg(hi, 0, 'f', 3).arg(QStringLiteral("大里程端")).arg(th, 0, 'f', 3);
+        }
+        if (m_gykResyncTotal != resyncAtStart)
+            issues << QStringLiteral("采集期间GYK里程发生%1次校正跳变，请核对数据范围")
+                          .arg(m_gykResyncTotal - resyncAtStart);
+        if (!issues.isEmpty())
+            raiseMileageAlarm(idx, issues.join(QStringLiteral("；")));
+    }
+}
+// 里程已经越过隧道（状态变为已检测），但本机没有采集过它（例如GYK里程突然跳过隧道）
+void TunnelDetection::checkMissedTunnels(double mil)
+{
+    const size_t n = gtunnel_ledger_struct.size();
+    if (m_tunnelHandled.size() != n) m_tunnelHandled.assign(n, 0);
+    if (m_tunnelAlarm.size() != n) m_tunnelAlarm.resize(n);
+    if (!m_missBaselineDone)
+    {
+        if (mil <= 0.0) return; // 里程尚未有效，先不建基准
+        // 首次得到有效里程：启动自动模式之前就已经过去的隧道不算漏录
+        for (size_t i = 0; i < n; ++i)
+            if (gtunnel_ledger_struct.at(i).status_flag == COMPLETEDETECTION) m_tunnelHandled[i] = 1;
+        m_missBaselineDone = true;
+        return;
+    }
+    for (size_t i = 0; i < n; ++i)
+    {
+        if (gtunnel_ledger_struct.at(i).status_flag != COMPLETEDETECTION || m_tunnelHandled[i])
+            continue;
+        m_tunnelHandled[i] = 1;
+        if (m_manualAcqActive)
+            continue; // 手动采集中，操作者已在手动录制
+        const tunnel_data_struct& td = gtunnel_ledger_struct.at(i);
+        raiseMileageAlarm(static_cast<int>(i),
+                          QStringLiteral("GYK里程已越过该隧道（%1~%2 km），但本机未采集，请核对GYK里程")
+                              .arg(td.tunnel_startMil, 0, 'f', 3).arg(td.tunnel_endMil, 0, 'f', 3));
+    }
+}
+// 主动提示：隧道行标橙 + 状态栏 + 蜂鸣 + 非模态弹窗（不阻塞自动模式；多条提示合并到同一窗口）
+void TunnelDetection::raiseMileageAlarm(int idx, const QString& text)
+{
+    QString name;
+    if (idx >= 0 && idx < static_cast<int>(gtunnel_ledger_struct.size()))
+    {
+        const tunnel_data_struct& td = gtunnel_ledger_struct.at(idx);
+        name = td.tunnelNumber + QStringLiteral(" ") + td.tunnelName;
+        if (m_tunnelAlarm.size() != gtunnel_ledger_struct.size())
+            m_tunnelAlarm.resize(gtunnel_ledger_struct.size());
+        QString &stored = m_tunnelAlarm[idx];
+        stored = stored.isEmpty() ? text : stored + QStringLiteral("；") + text;
+        for (int j = 0; j < m_tableWidget_cow; ++j)
+        {
+            QTableWidgetItem *cell = ui->tableWidget->item(idx, j);
+            if (cell) cell->setBackground(QBrush(QColor(255, 140, 0)));
+        }
+        QTableWidgetItem *result = ui->tableWidget->item(idx, icow_table_result);
+        if (result) result->setToolTip(stored);
+    }
+    const QString msg = name.isEmpty() ? QStringLiteral("【里程异常】%1").arg(text)
+                                       : QStringLiteral("【里程异常】隧道 %1：%2").arg(name, text);
+    qWarning() << msg;
+    statusbar->showMessage(msg);
+    QApplication::beep();
+    if (m_alarmBox)
+    {
+        m_alarmBox->setText(m_alarmBox->text() + QStringLiteral("\n\n") + msg);
+    }
+    else
+    {
+        QMessageBox *box = new QMessageBox(QMessageBox::Warning, QStringLiteral("里程异常提醒"),
+                                           msg, QMessageBox::Ok, this);
+        box->setAttribute(Qt::WA_DeleteOnClose);
+        box->setWindowModality(Qt::NonModal);
+        m_alarmBox = box;
+        box->show();
+    }
 }
 bool TunnelDetection::openCsv()
 {
@@ -2364,7 +2711,16 @@ bool TunnelDetection::writeCsv()
         {
             tunnel_data_struct td = gtunnel_ledger_struct.at(m_idx);
             // 各工作通道数据量质检（此时 StopSave 已完成，统计已留存）
-            const QString remark = buildChannelSizeRemark();
+            QString remark = buildChannelSizeRemark();
+            if (m_idx >= 0 && m_idx < static_cast<int>(m_tunnelAlarm.size()) && !m_tunnelAlarm[m_idx].isEmpty())
+            {
+                QString mileageNote = QStringLiteral("里程提示：") + m_tunnelAlarm[m_idx];
+                mileageNote.replace(QLatin1Char(','), QStringLiteral("，"));
+                mileageNote.replace(QLatin1Char('"'), QLatin1Char('\''));
+                mileageNote.replace(QLatin1Char('\r'), QLatin1Char(' '));
+                mileageNote.replace(QLatin1Char('\n'), QLatin1Char(' '));
+                remark += QStringLiteral("；") + mileageNote;
+            }
             oneStream << td.ixh << "," << td.object_type << "," << td.bureau_name << "," << td.division_name << "," << td.lineName << "," << td.lineLevel << ","
                       << td.section_name << "," << td.tunnelNumber << "," << td.tunnelName << "," << td.tunnelCode << "," << td.tunnelXingbie << ","
                       << td.tunnelType << "," << QString::number(td.tunnel_startMil, 'f', 3) << "," << QString::number(td.tunnel_centreMil, 'f', 3) << ","
@@ -2504,6 +2860,9 @@ void TunnelDetection::get_active_camera(tunnel_data_struct td)
             << m_strXB << m_strMilDir << m_strChetou;
     // 相机工作状态置零
     renew_active_camera();
+    m_mapResolved = false;
+    m_mapAnyOn = false;
+    m_mapNameParseOk = true;
 
     // 隧道类型strTunnelType单双线；或者声屏障左右侧
     // 已得到行车状态,m_strXB,m_strMilDir,m_strChetou
@@ -2586,11 +2945,16 @@ void TunnelDetection::sub_get_active_camera(QString strtmp)
         }
     }
     QStringList activeCameras;
+    m_mapResolved = true;              // 已按台账线别/行别/车头朝向取到配置串
+    m_mapAnyOn = !vec_tmp.empty();     // 配置串里是否至少有一台相机为工作状态
+    m_mapNameParseOk = true;
     for (int i = 0; i < g_program_setInfor.CameraNumber; i++)
     {
         const QRegularExpressionMatch cameraMatch =
             QRegularExpression(QStringLiteral("(\\d+)Cam"), QRegularExpression::CaseInsensitiveOption)
                 .match(g_cameraInfor[i].Name);
+        if (!cameraMatch.hasMatch())
+            m_mapNameParseOk = false;  // 相机名没有“N+Cam”，无法按编号匹配，属于配置错误
         const int ids = cameraMatch.hasMatch() ? cameraMatch.captured(1).toInt() : 0;
         for (int j = 0; j < vec_tmp.size(); j++)
         {
@@ -2620,6 +2984,10 @@ void TunnelDetection::timerUpDateAutoModeprogress()
 
     if (gtunnel_ledger_struct.empty())
         return;
+
+    // 手动采集（含自动模式下的手动覆盖）期间，自动模式只更新隧道状态，不启动/停止存储，避免抢占；
+    // 手动采集停止后，若此时仍在隧道内，自动模式会自动接管并开始存储。
+    const bool manualBusy = m_manualAcqActive;
 
     double m_dmil = m_dmil_GYK;
     if (g_program_setInfor.GYK0_or_COR1 == 0)
@@ -2678,13 +3046,13 @@ void TunnelDetection::timerUpDateAutoModeprogress()
             if ((dmil_s1 < 0) && (dmil_s2 < 0))
             {
                 // 开始存储，动作一次
-                if (save_start_flag == true)
+                if (save_start_flag == true && !manualBusy)
                 {
                     m_idx = i;
                     get_active_camera(td);
                     qDebug() << "gyk:" << QString::number(m_dmil, 'f', 3) << "startMil:" << QString::number(td.tunnel_startMil, 'f', 3) << "juli:" << dmil_s1;
                     if (!auto_start_acq_slots(i)) return;
-                    ui->tableWidget->item(td.ixh - 1, icow_table_smil)->setText(QString::number(m_dmil, 'f', 3));
+                    setAutoMilCell(td.ixh - 1, icow_table_smil, m_dmil);
                     save_start_flag = false;
                     save_stop_flag = true;
                 }
@@ -2696,7 +3064,7 @@ void TunnelDetection::timerUpDateAutoModeprogress()
             {
                 // 当前隧道正在检测
                 // 判断是否已开始存储数据
-                if (save_start_flag == true) // 假意味着正在存储
+                if (save_start_flag == true && !manualBusy) // 假意味着正在存储
                 {
                     m_idx = i;
                     get_active_camera(td);
@@ -2704,7 +3072,7 @@ void TunnelDetection::timerUpDateAutoModeprogress()
                     if (!auto_start_acq_slots(i)) return;
                     save_start_flag = false;
                     save_stop_flag = true;
-                    ui->tableWidget->item(td.ixh - 1, icow_table_smil)->setText(QString::number(m_dmil, 'f', 3));
+                    setAutoMilCell(td.ixh - 1, icow_table_smil, m_dmil);
                 }
             }
             // 出口判断
@@ -2715,13 +3083,13 @@ void TunnelDetection::timerUpDateAutoModeprogress()
             double dmil_e2 = abs(dmil_e1 * 1000) - g_program_setInfor.chukouThreshold;
             if ((dmil_e1 > 0) && (dmil_e2 < 0))
             {
-                if (save_stop_flag == true)
+                if (save_stop_flag == true && !manualBusy)
                 {
                     // 停止存储
                     qDebug() << "endMil:" << QString::number(td.tunnel_endMil, 'f', 3) << "gyk:" << QString::number(m_dmil, 'f', 3) << "juli:" << dmil_e1;
                     save_stop_flag = false;
                     auto_stop_acq_slots(i);
-                    ui->tableWidget->item(td.ixh - 1, icow_table_emil)->setText(QString::number(m_dmil, 'f', 3));
+                    setAutoMilCell(td.ixh - 1, icow_table_emil, m_dmil, true);
                     renew_active_camera();
                     select_tunnel_flag = true; // 允许再次查找隧道
                     save_start_flag = true;
@@ -2765,13 +3133,13 @@ void TunnelDetection::timerUpDateAutoModeprogress()
             if ((dmil_s1 > 0) && (dmil_s2 < 0))
             {
                 // 开始存储，动作一次
-                if (save_start_flag == true)
+                if (save_start_flag == true && !manualBusy)
                 {
                     m_idx = i;
                     get_active_camera(td);
                     qDebug() << "gyk:" << QString::number(m_dmil, 'f', 3) << "startMil:" << QString::number(td.tunnel_endMil, 'f', 3) << "juli:" << dmil_s1;
                     if (!auto_start_acq_slots(i)) return;
-                    ui->tableWidget->item(td.ixh - 1, icow_table_smil)->setText(QString::number(m_dmil, 'f', 3));
+                    setAutoMilCell(td.ixh - 1, icow_table_smil, m_dmil);
                     save_start_flag = false;
                     save_stop_flag = true;
                 }
@@ -2783,7 +3151,7 @@ void TunnelDetection::timerUpDateAutoModeprogress()
             {
                 // 当前隧道正在检测
                 // 判断是否已开始存储数据
-                if (save_start_flag == true) // 假意味着正在存储
+                if (save_start_flag == true && !manualBusy) // 假意味着正在存储
                 {
                     m_idx = i;
                     get_active_camera(td);
@@ -2791,7 +3159,7 @@ void TunnelDetection::timerUpDateAutoModeprogress()
                     if (!auto_start_acq_slots(i)) return;
                     save_start_flag = false;
                     save_stop_flag = true;
-                    ui->tableWidget->item(td.ixh - 1, icow_table_smil)->setText(QString::number(m_dmil, 'f', 3));
+                    setAutoMilCell(td.ixh - 1, icow_table_smil, m_dmil);
                 }
             }
             // 出口判断
@@ -2799,13 +3167,13 @@ void TunnelDetection::timerUpDateAutoModeprogress()
             double dmil_e2 = abs(dmil_e1 * 1000) - g_program_setInfor.chukouThreshold;
             if ((dmil_e1 < 0) && (dmil_e2 < 0))
             {
-                if (save_stop_flag == true)
+                if (save_stop_flag == true && !manualBusy)
                 {
                     // 停止存储
                     qDebug() << "tunnel_startMil:" << QString::number(td.tunnel_startMil, 'f', 3) << "gyk:" << QString::number(m_dmil, 'f', 3) << "juli:" << dmil_e1;
                     save_stop_flag = false;
                     auto_stop_acq_slots(i);
-                    ui->tableWidget->item(td.ixh - 1, icow_table_emil)->setText(QString::number(m_dmil, 'f', 3));
+                    setAutoMilCell(td.ixh - 1, icow_table_emil, m_dmil, true);
                     renew_active_camera();
                     select_tunnel_flag = true; // 允许再次查找隧道
                     save_start_flag = true;
@@ -2814,6 +3182,9 @@ void TunnelDetection::timerUpDateAutoModeprogress()
             }
         }
     }
+
+    // 里程已越过但本机未采集的隧道：提示
+    checkMissedTunnels(m_dmil);
 
     // 下一个隧道距离更新
     int idx = find_tunnel_idxII();
@@ -3003,6 +3374,8 @@ void TunnelDetection::dealjuli()
                 QString tmp = QString::number((int)djuli, 10);
                 strtext += tmp;
                 strtext += QStringLiteral("米完成");
+                if (m_autoSkipCurrent && i == m_idx)
+                    strtext += QStringLiteral("（本机不采集）");
                 ui->tableWidget->item(i, icow_table_result)->setText(strtext);
             }
             // 检测完成设置成浅黄色
@@ -3010,7 +3383,7 @@ void TunnelDetection::dealjuli()
             {
                 for (int j = 0; j < m_tableWidget_cow; j++)
                 {
-                    ui->tableWidget->item(i, j)->setBackground(QBrush(QColor(255, 255, 0)));
+                    ui->tableWidget->item(i, j)->setBackground(QBrush(isMileageAlarmRow(i) ? QColor(255, 140, 0) : QColor(255, 255, 0)));
                 }
             }
         }
@@ -3046,6 +3419,8 @@ void TunnelDetection::dealjuli()
                 QString tmp = QString::number((int)djuli, 10);
                 strtext += tmp;
                 strtext += QStringLiteral("米完成");
+                if (m_autoSkipCurrent && i == m_idx)
+                    strtext += QStringLiteral("（本机不采集）");
                 ui->tableWidget->item(td.ixh - 1, icow_table_result)->setText(strtext);
             }
             // 检测完成设置成浅黄色
@@ -3053,7 +3428,7 @@ void TunnelDetection::dealjuli()
             {
                 for (int j = 0; j < m_tableWidget_cow; j++)
                 {
-                    ui->tableWidget->item(i, j)->setBackground(QBrush(QColor(255, 255, 0)));
+                    ui->tableWidget->item(i, j)->setBackground(QBrush(isMileageAlarmRow(i) ? QColor(255, 140, 0) : QColor(255, 255, 0)));
                 }
             }
         }
@@ -3063,17 +3438,47 @@ bool TunnelDetection::auto_start_acq_slots(int idx)
 {
     m_idx = idx;
     const tunnel_data_struct& td = gtunnel_ledger_struct.at(idx);
+
+    // 双机分工：配置串里的相机可能全部在另一台电脑上（例如电脑A带1-4号、电脑B带5-8号，双线隧道只开1-4号）。
+    // 这种情况对本机是正常的“本隧道无需采集”，不能当成存储失败，更不能关闭自动模式——
+    // 后面的单线隧道本机相机仍要工作。
+    // 只有当配置串确实解析出来、且至少有一台相机应工作、且本机相机名都能解析编号时，才认定为正常跳过；
+    // 其余情况（台账线别/行别/车头朝向填错、配置串全0、相机名异常）仍按错误处理，避免静默丢数据。
+    int localWork = 0;
+    for (int i = 0; i < g_program_setInfor.CameraNumber; ++i)
+        if (g_cameraInfor[i].isWork == 1) ++localWork;
+    if (localWork == 0 && m_mapResolved && m_mapAnyOn && m_mapNameParseOk)
+    {
+        m_autoSaving = false;
+        m_autoSkipCurrent = true;
+        if (idx >= 0 && idx < static_cast<int>(m_tunnelHandled.size())) m_tunnelHandled[idx] = 1;
+        statusbar->showMessage(QStringLiteral("隧道 %1 %2：本机无工作相机（由另一台电脑采集），本机跳过，自动模式继续")
+                                   .arg(td.tunnelNumber, td.tunnelName));
+        qInfo() << "Automatic acquisition skipped on this machine (no local work camera):"
+                << td.tunnelNumber << td.tunnelName;
+        return true;
+    }
+
+    m_autoSkipCurrent = false;
     if (!startSaveImage(td.tunnelNumber, td.tunnelName))
     {
         failAutomaticAcquisition(idx, statusbar->currentMessage());
         return false;
     }
+    m_autoSaving = true;
+    m_autoStartMil = currentMileage();
+    m_autoStartResync = m_gykResyncTotal;
+    if (idx >= 0 && idx < static_cast<int>(m_tunnelHandled.size())) m_tunnelHandled[idx] = 1;
     return true;
 }
 void TunnelDetection::failAutomaticAcquisition(int tunnelIndex, const QString& error)
 {
     timerprogress_auto->stop();
     stopSaveImage();
+    m_autoSaving = false;
+    m_autoSkipCurrent = false;
+    m_exposureSessionAutomatic = false;
+    updateAcqActionStates();
     save_start_flag = true;
     save_stop_flag = false;
     for (int column = 0; column < m_tableWidget_cow; ++column)
@@ -3090,16 +3495,28 @@ void TunnelDetection::failAutomaticAcquisition(int tunnelIndex, const QString& e
     statusbar->showMessage(QStringLiteral("自动存储失败，自动模式已停止：%1").arg(error));
     qCritical() << "Automatic acquisition failed:" << tunnelIndex << error;
 }
-void TunnelDetection::auto_stop_acq_slots(int idx)
+void TunnelDetection::auto_stop_acq_slots(int idx, bool checkCoverage)
 {
+    if (!m_autoSaving)
+    {
+        // 本机本隧道没有开始过存储（无工作相机，或根本没启动）：没有数据，不停相机、不写台账行
+        return;
+    }
+    // 先对比实际存储里程范围与台账隧道范围（必须在写台账行之前，提示会写入“数据备注”）
+    if (checkCoverage)
+        evaluateCoverage(idx, m_autoStartMil, currentMileage(), m_autoStartResync);
     stopSaveImage();
 
     // 写一行csv
     writeCsv();
+    m_autoSaving = false;
 }
 void TunnelDetection::auto_show_slots(int irow, QString strText)
 {
-    ui->tableWidget->item(irow, icow_table_result)->setText(strText);
+    QString text = strText;
+    if (isMileageAlarmRow(irow) && strText == QStringLiteral("已检测"))
+        text += QStringLiteral("（里程提示：") + m_tunnelAlarm[irow] + QStringLiteral("）");
+    ui->tableWidget->item(irow, icow_table_result)->setText(text);
 }
 void TunnelDetection::ShowThd_slots(QPixmap picQPixmap, int iChl)
 {
@@ -3163,8 +3580,23 @@ void TunnelDetection::updateAutoExposureContext()
                 const auto& tunnel = gtunnel_ledger_struct.at(m_idx);
                 const double mileage = g_program_setInfor.GYK0_or_COR1 == 1
                     ? m_dmil_GYK_Cor : m_dmil_GYK;
-                context.phase = tunnelExposurePhase(mileage, tunnel.tunnel_startMil,
-                    tunnel.tunnel_endMil, m_strMilDir == QStringLiteral("增加"));
+                const bool increasing = (m_strMilDir == QStringLiteral("增加"));
+                // 自动曝光只在“洞内有效区间”调整：入口后 AutoExposureEnterM 米开始，出口前 AutoExposureExitM 米停止。
+                // 收缩区间之外（洞外、洞口附近、存储提前量/延后量覆盖的洞外段）为 Hold 阶段，不调整曝光，
+                // 避免GYK里程偏前时在洞外全黑画面里把曝光一路拉高，导致刚进洞2-3秒过曝。
+                // 进入/离开有效区间时，QShowThd 会预置“洞内记忆曝光”（首次为Config基准）。
+                const double enterKm = std::max(0, g_program_setInfor.AutoExposureEnterM) / 1000.0;
+                const double exitKm = std::max(0, g_program_setInfor.AutoExposureExitM) / 1000.0;
+                double lo = tunnel.tunnel_startMil; // 小里程端
+                double hi = tunnel.tunnel_endMil;   // 大里程端
+                if (increasing) { lo += enterKm; hi -= exitKm; }   // 里程增大：小里程端是入口
+                else            { hi -= enterKm; lo += exitKm; }   // 里程减小：大里程端是入口
+                if (hi > lo)
+                {
+                    // 把隧道区间向内收缩后交给原有判断；区间外的阶段沿用原逻辑（不调整曝光）
+                    context.phase = tunnelExposurePhase(mileage, lo, hi, increasing);
+                }
+                // 否则：隧道太短（不足入口+出口偏移之和），整条隧道不自动调整（Hold），使用会话开始时预置的曝光
             }
         }
         else
@@ -3179,7 +3611,8 @@ void TunnelDetection::updateAutoExposureContext()
 void TunnelDetection::beginAutoExposureSession(unsigned cameraMask)
 {
     m_exposureSessionActive = true;
-    m_exposureSessionAutomatic = timerprogress_auto->isActive();
+    // 手动采集（包括自动模式运行期间手动启动）没有可靠的洞口事件，按手动曝光规则处理
+    m_exposureSessionAutomatic = timerprogress_auto->isActive() && !m_manualAcqActive;
     m_exposureCameraMask = cameraMask;
     ++m_exposureSession;
     updateAutoExposureContext();
@@ -3194,6 +3627,8 @@ void TunnelDetection::endAutoExposureSession()
 
 void TunnelDetection::startAcqActionSlot()
 {
+    if (!startAcqAction->isEnabled() || m_manualAcqActive || m_autoSaving)
+        return; // 已在采集：避免快捷键重复触发
     QString zarrError;
     QString zarrSummary;
     if (!configureZarrSession(&zarrError, &zarrSummary))
@@ -3205,10 +3640,13 @@ void TunnelDetection::startAcqActionSlot()
     {
         statusbar->showMessage(zarrSummary, 15000);
     }
-    if (m_idx == -1)
+    // 自动模式运行期间也允许手动开始：不管GYK里程是否在隧道内，立即存储本机所有相机的当前图像
+    // （GYK里程不准、自动没有启动存储时的兜底），此时自动模式暂停启停判断，手动停止后自动接管。
+    const bool overrideInAuto = timerprogress_auto->isActive();
+    if (m_idx == -1 || overrideInAuto)
     {
         QString sdNumber = "01";
-        QString sdName = QStringLiteral("测试隧道");
+        QString sdName = overrideInAuto ? QStringLiteral("手动采集") : QStringLiteral("测试隧道");
         // 建立文件夹
         // 第1级固定根目录
         QString str_path = g_program_setInfor.DataDestPath;
@@ -3278,6 +3716,10 @@ void TunnelDetection::startAcqActionSlot()
                                   QStringLiteral("存储目标创建失败，采集未启动。\n\n%1").arg(error));
             return;
         }
+        m_manualAcqActive = true;
+        m_manualOverride = overrideInAuto;
+        m_manualStartMil = currentMileage();
+        m_manualStartResync = m_gykResyncTotal;
         unsigned exposureMask = 0;
         for (int i = 0; i < g_program_setInfor.CameraNumber; ++i)
             if (m_pCamera[i] != NULL && g_isSave[i].load()) exposureMask |= 1u << i;
@@ -3297,8 +3739,21 @@ void TunnelDetection::startAcqActionSlot()
 
         // 建立检测台账
         openCsv();
-        startSaveImage(td.tunnelNumber, td.tunnelName);
+        // 手动采集记录本机全部相机：自动模式结束后 isWork 可能被清零，这里恢复，避免“本机未匹配到工作相机”
+        for (int i = 0; i < g_program_setInfor.CameraNumber; ++i)
+            g_cameraInfor[i].isWork = 1;
+        if (m_idx >= 0 && m_idx < static_cast<int>(m_tunnelAlarm.size()))
+            m_tunnelAlarm[m_idx].clear(); // 本次手动采集重新核对，清掉该隧道以前的提示
+        m_manualAcqActive = true;
+        m_manualOverride = false;
+        m_manualStartMil = currentMileage();
+        m_manualStartResync = m_gykResyncTotal;
+        if (!startSaveImage(td.tunnelNumber, td.tunnelName))
+        {
+            m_manualAcqActive = false;
+        }
     }
+    updateAcqActionStates();
 }
 bool TunnelDetection::startSaveImage(QString sdNumber, QString sdName)
 {
@@ -3511,6 +3966,8 @@ void TunnelDetection::makeDestDir(QString strValue)
 }
 void TunnelDetection::stopAcqActionSlot()
 {
+    if (!stopAcqAction->isEnabled() || !m_manualAcqActive)
+        return; // 只停止手动采集；自动存储由自动模式/【停止自动模式】负责
     endAutoExposureSession();
     // 第一阶段先停全部相机，避免等待前一通道 Zarr 收口时后续通道继续采集。
     for (int i = 0; i < g_program_setInfor.CameraNumber; i++)
@@ -3523,8 +3980,14 @@ void TunnelDetection::stopAcqActionSlot()
         if (m_pSaveImg[i] != NULL) m_pSaveImg[i]->StopSave();
     }
 
-    // 写一行csv
-    writeCsv();
+    // 手动采集停止：核对本次GYK里程范围与台账隧道范围，不一致则提醒（先于写台账，提示会进“数据备注”）
+    evaluateManualCoverage(m_manualStartMil, currentMileage(), m_manualStartResync);
+    // 写一行csv（自动模式下的手动覆盖不属于任何台账隧道，不写台账行，避免写入上一个隧道的信息）
+    if (!m_manualOverride)
+        writeCsv();
+    m_manualAcqActive = false;
+    m_manualOverride = false;
+    updateAcqActionStates();
 }
 void TunnelDetection::stopSaveImage()
 {
@@ -3561,19 +4024,19 @@ bool TunnelDetection::eventFilter(QObject *watched, QEvent *event)
 {
     if (event->type() == QEvent::KeyPress && isActiveWindow() &&
         g_program_setInfor.ObjectType == QStringLiteral("隧道") &&
-        timerprogress_auto != NULL && !timerprogress_auto->isActive())
+        timerprogress_auto != NULL)
     {
         QKeyEvent *keyEvent = static_cast<QKeyEvent *>(event);
         if (keyEvent->modifiers() == Qt::NoModifier && !keyEvent->isAutoRepeat())
         {
             if (keyEvent->key() == Qt::Key_Q)
             {
-                startAcqAction->trigger();
+                if (startAcqAction->isEnabled()) startAcqAction->trigger();
                 return true;
             }
             if (keyEvent->key() == Qt::Key_W)
             {
-                stopAcqAction->trigger();
+                if (stopAcqAction->isEnabled()) stopAcqAction->trigger();
                 return true;
             }
         }
@@ -3591,7 +4054,7 @@ void TunnelDetection::save_error_slots(int iChlV, QString error)
         label_isSave[iChlV]->setText(QStringLiteral("存储失败"));
     statusbar->showMessage(QStringLiteral("通道 %1 存储失败：%2").arg(iChlV + 1).arg(error));
     qCritical() << "Storage failure channel" << (iChlV + 1) << error;
-    if (timerprogress_auto->isActive() && !save_start_flag &&
+    if (timerprogress_auto->isActive() && m_autoSaving && !save_start_flag &&
         m_idx >= 0 && m_idx < static_cast<int>(gtunnel_ledger_struct.size()))
     {
         const int tunnelIndex = m_idx;

@@ -1,5 +1,6 @@
 #pragma once
 #include <QElapsedTimer>
+#include <QPointer>
 #include "ui_TunnelDetection.h"
 #include "Globals.h"
 #include "QSimpleLed.h"
@@ -47,6 +48,7 @@ public:
     QMenu *mysystemMenu;       // 系统菜单栏
     QToolBar *systemToolBar;   // 系统工具栏
     QAction *autoModelAction;  // 自动模式
+    QAction *stopAutoModelAction; // 停止自动模式
     QAction *connectAction;    // 连接（相机等各个模块需要手动出发命令进行连接）
     QAction *disConnectAction; // 断开连接
     QAction *startAcqAction;   // 开始采集
@@ -160,6 +162,7 @@ public:
      int m_gykCandCnt = 0;                   // 候选里程连续一致的次数
      QElapsedTimer m_gykCandTimer;
      int m_gykRejectTotal = 0;               // 累计丢弃次数（调试用）
+     int m_gykResyncTotal = 0;               // GYK里程校正跳变（重建基准）累计次数
 
      /////////自动模式///////////////////////////////////////////////////////////////
      int find_tunnel_idxII();                       //
@@ -195,6 +198,7 @@ public:
      void paraActionSlot();         // 配置程序参数
      void dataRealTimeActionSlot(); // 数据实时状态
      void autoModelActionSlot();    // 自动模式槽函数
+     void stopAutoModelActionSlot(); // 停止自动模式槽函数
      void connectActionSlot();      // 连接动作槽函数
      void disConnectActionSlot();   // 断开连接动作槽函数
      void startAcqActionSlot();     // 开始采集槽函数
@@ -219,7 +223,7 @@ public:
 
      void auto_mode_slots(); // 自动模式下，更新列表控件
      bool auto_start_acq_slots(int idx);
-     void auto_stop_acq_slots(int idx);
+     void auto_stop_acq_slots(int idx, bool checkCoverage = true);
      void auto_show_slots(int irow, QString strText);
 
      void tableContexMenuRequested(const QPoint &pos);
@@ -230,6 +234,32 @@ public:
 
  private:
      void failAutomaticAcquisition(int tunnelIndex, const QString& error);
+     // ---- 自动/手动采集状态与菜单、工具栏联动 ----
+     void updateAcqActionStates();   // 按当前状态启用/置灰 自动模式/停止自动/开始采集/停止采集
+     void setAutoMilCell(int row, int col, double mil, bool resetSkip = false); // 台账表里程列（本机不采集时显示提示）
+     bool m_manualAcqActive = false; // 手动采集中（含自动模式下的手动覆盖）
+     bool m_manualOverride = false;  // 本次手动采集是在自动模式运行期间启动的
+     bool m_autoSaving = false;      // 自动模式确实已开始存储（本机有工作相机时才为true）
+     bool m_autoSkipCurrent = false; // 当前隧道本机没有工作相机，自动模式跳过（正常情况，不是故障）
+     bool m_mapResolved = false;     // 本次相机映射已按台账/行别/车头朝向解析出配置串
+     bool m_mapAnyOn = false;        // 配置串里至少有一台相机为工作状态
+     bool m_mapNameParseOk = true;   // 本机所有相机名都能解析出相机编号
+     // ---- GYK里程与台账里程不一致提示 ----
+     double currentMileage() const;                                   // 当前用于判断的里程(km)
+     QString evaluateCoverage(int tunnelIdx, double startRec, double endRec, int resyncAtStart); // 存储里程是否覆盖台账隧道范围
+     void checkMissedTunnels(double mil);                             // 里程已越过但本机未采集的隧道
+     void raiseMileageAlarm(int tunnelIdx, const QString& text);      // 主动提示：标橙+状态栏+蜂鸣+非模态弹窗
+     bool isMileageAlarmRow(int row) const;
+     std::vector<QString> m_tunnelAlarm;  // 每个隧道的里程提示（空=正常）
+     std::vector<char> m_tunnelHandled;   // 每个隧道本次自动模式是否已被处理（已存储/本机跳过）
+     bool m_missBaselineDone = false;     // 漏录检查基准：首次得到有效里程时，此前已过的隧道不算漏录
+     double m_autoStartMil = 0.0;         // 本次自动存储的开始里程
+     int m_autoStartResync = 0;           // 开始存储时的GYK校正次数
+     QPointer<QMessageBox> m_alarmBox;    // 当前显示的提示窗（避免弹窗堆叠）
+     // ---- 手动采集：停止时提醒GYK里程与台账里程不一致 ----
+     void evaluateManualCoverage(double startRec, double endRec, int resyncAtStart);
+     double m_manualStartMil = 0.0;       // 手动开始采集时的里程
+     int m_manualStartResync = 0;         // 手动开始采集时的GYK校正次数
      void updateAutoExposureContext();
      void beginAutoExposureSession(unsigned cameraMask);
      void endAutoExposureSession();
