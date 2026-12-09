@@ -9,6 +9,7 @@
 #include <QPixmap>
 #include <QRegularExpression>
 #include <algorithm>
+#include <cmath>
 #include <vector>
 
 TunnelDetection::TunnelDetection(QWidget* parent)
@@ -148,48 +149,50 @@ TunnelDetection::TunnelDetection(QWidget* parent)
         labelShowImg[i]->setStyleSheet("border: 1px solid black;");
         labelShowImg[i]->setAlignment(Qt::AlignCenter);
 
-        if (g_program_setInfor.ObjectType == QStringLiteral("无砟轨道"))
+        // 显示区域尺寸：所有对象类型共用同一套逻辑，保证一定会设置固定宽高
+        // 通用规则：宽 = 屏宽/相机数 - 1，高 = 宽（2048宽的相机高 = 2倍宽）
+        int iwidth = mRect.width() / g_program_setInfor.CameraNumber - 1;
+        int iheigth = iwidth;
+        if (g_program_setInfor.Set_show_WH == 0) // 1代表手动设置，0代表自动设置
         {
-            int iwidth = mRect.width() / 118; // 屏幕宽度按128分成138份，只有肥东站那事改成了118
             if (g_cameraInfor[i].ImageWidth == 4096)
             {
-                labelShowImg[i]->setFixedWidth(iwidth * 32);
-                labelShowImg[i]->setFixedHeight(iwidth * 32);
+                iheigth = iwidth;
             }
             if (g_cameraInfor[i].ImageWidth == 2048)
             {
-                labelShowImg[i]->setFixedWidth(iwidth * 16);
-                labelShowImg[i]->setFixedHeight(iwidth * 32);
+                iheigth = iwidth * 2;
             }
-            if (g_cameraInfor[i].ImageWidth == 2688)
+
+            // 无砟轨道：已知的相机宽度沿用原来的比例（屏幕宽度按118份，肥东站调整过）；
+            // 其他宽度不在此列，沿用上面的通用规则
+            if (g_program_setInfor.ObjectType == QStringLiteral("无砟轨道"))
             {
-                labelShowImg[i]->setFixedWidth(iwidth * 21);
-                labelShowImg[i]->setFixedHeight(iwidth * 32);
-            }
-        }
-        else if (g_program_setInfor.ObjectType != QStringLiteral("无砟轨道"))
-        {
-            int iwidth = mRect.width() / g_program_setInfor.CameraNumber - 1;
-            int iheigth = iwidth;
-            if (g_program_setInfor.Set_show_WH == 0) // 1代表手动设置，0代表自动设置
-            {
+                const int unit = mRect.width() / 118;
                 if (g_cameraInfor[i].ImageWidth == 4096)
                 {
-                    iheigth = iwidth;
+                    iwidth = unit * 32;
+                    iheigth = unit * 32;
                 }
-                if (g_cameraInfor[i].ImageWidth == 2048)
+                else if (g_cameraInfor[i].ImageWidth == 2048)
                 {
-                    iheigth = iwidth * 2;
+                    iwidth = unit * 16;
+                    iheigth = unit * 32;
+                }
+                else if (g_cameraInfor[i].ImageWidth == 2688)
+                {
+                    iwidth = unit * 21;
+                    iheigth = unit * 32;
                 }
             }
-            else if (g_program_setInfor.Set_show_WH == 1)
-            {
-                iheigth = g_program_setInfor.Set_show_H;
-                iwidth = g_program_setInfor.Set_show_W;
-            }
-            labelShowImg[i]->setFixedHeight(iheigth);
-            labelShowImg[i]->setFixedWidth(iwidth);
         }
+        else if (g_program_setInfor.Set_show_WH == 1) // 手动设置：所有对象类型都生效
+        {
+            iheigth = g_program_setInfor.Set_show_H;
+            iwidth = g_program_setInfor.Set_show_W;
+        }
+        labelShowImg[i]->setFixedHeight(iheigth);
+        labelShowImg[i]->setFixedWidth(iwidth);
         midLayout->addWidget(labelShowImg[i]);
     }
 
@@ -502,7 +505,6 @@ TunnelDetection::TunnelDetection(QWidget* parent)
         const int gdPanelWidth = qBound(400, screenWidth - CamLayout_width * 2 - 36, 650);
         gd_groupBox->setMaximumWidth(gdPanelWidth);
         gd_groupBox->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-        gd_groupBox->setMinimumHeight(330);
         gd_groupBox->setLayout(gd2Layout);
         downLayout->addWidget(gd_groupBox);
     }
@@ -512,6 +514,37 @@ TunnelDetection::TunnelDetection(QWidget* parent)
     ui->graphicsView->setFixedWidth(500); // 1200是个固定数
     //	ui->graphicsView->setMinimumWidth(1200);//
     //	downLayout->addWidget(ui->graphicsView);
+
+    // 防止上下区域重叠：显示区域是固定尺寸，如果 “显示区域高度 + 下方区域最小高度” 超过屏幕可用高度，
+    // 布局只能压缩，下方的行车信息/位置信息/控制面板就会盖住显示区域。
+    // 这里按屏幕可用高度计算显示区域允许的最大高度，超出时等比例缩小（图像是按label尺寸拉伸显示的，必须保持宽高比）。
+    if (g_program_setInfor.Set_show_WH != 1) // 手动设置的宽高以用户设置为准
+    {
+        const int availH = QGuiApplication::primaryScreen()->availableGeometry().height();
+        int toolBarH = 0;
+        QToolBar *bars[] = {loadToolBar, moduleToolBar, systemToolBar};
+        for (QToolBar *tb : bars)
+        {
+            if (tb != nullptr)
+                toolBarH = qMax(toolBarH, tb->sizeHint().height());
+        }
+        const int kFrameReserve = 40; // 窗口标题栏及边框
+        const int reservedH = kFrameReserve + menuBar()->sizeHint().height() + toolBarH +
+                              statusBar()->sizeHint().height() + upLayout->sizeHint().height() +
+                              downLayout->minimumSize().height() + fullLayout->spacing() * 2 + 6;
+        const int maxShowH = qMax(150, availH - reservedH);
+        for (int i = 0; i < g_program_setInfor.CameraNumber; i++)
+        {
+            const int h = labelShowImg[i]->maximumHeight(); // 固定尺寸：min==max
+            const int w = labelShowImg[i]->maximumWidth();
+            if (h > maxShowH && h > 0)
+            {
+                labelShowImg[i]->setFixedHeight(maxShowH);
+                labelShowImg[i]->setFixedWidth(qMax(50, w * maxShowH / h));
+            }
+        }
+        qDebug() << "show area max height:" << maxShowH << "avail:" << availH << "reserved:" << reservedH;
+    }
 
     fullLayout->addLayout(downLayout, 1);   // stretch=1，占据所有剩余空间
 
@@ -1237,30 +1270,63 @@ void TunnelDetection::onchetouRadioClickSlot()
     WriteDefaultPara();
 }
 /////动作的槽函数/////////////////////////////////////////////////////////////////////
+namespace
+{
+// 解析台账里程单元格：纯数字(km) 或 K123+456 格式。
+// 成功返回 true；失败返回 false，并在 reason 中写明原因。
+bool parseLedgerMileage(const QString &raw, double *out, QString *reason)
+{
+    const QString s = raw.trimmed();
+    if (s.isEmpty())
+    {
+        *reason = QStringLiteral("缺失");
+        return false;
+    }
+    double v = 0.0;
+    if (s.indexOf('K', 0) != -1)
+    {
+        v = k_mil_to_km(s);
+    }
+    else
+    {
+        bool ok = false;
+        v = s.toDouble(&ok);
+        if (!ok)
+        {
+            *reason = QStringLiteral("无法识别(\"%1\")").arg(s);
+            return false;
+        }
+    }
+    if (!std::isfinite(v) || v <= 0.0)
+    {
+        *reason = QStringLiteral("无效(\"%1\")").arg(s);
+        return false;
+    }
+    *out = v;
+    return true;
+}
+} // namespace
+
 void TunnelDetection::loadTunnelActionSlot()
 {
     QString filename = QFileDialog::getOpenFileName(this, "Choose csv File", gprogram_tempInfor.tmp_path_file, ("csv File(*.*)"));
     if (filename.isEmpty())
         return;
-    m_csvPathFileName = filename;
+    // m_csvPathFileName 在 loadledgerFile 校验通过后才更新，避免把有问题的文件记成“上次台账”
     loadledgerFile(filename);
 }
 void TunnelDetection::loadledgerFile(QString filename)
 {
-    // 取出文件名中的信息
-    QFileInfo qfinfor(filename);
-    QString strTmp = qfinfor.fileName();
-    m_ledgerFileName = Get_imgName_infor(strTmp);
-
-    // 将excel里的台账数据，读入到全局变量gtunnel_data_struct
-    QFile csvfile;
-    QString strname = filename; // QStringLiteral("高培1号.csv");
-    csvfile.setFileName(strname);
-    //csvfile.open(QIODevice::ReadOnly);
-    //QTextStream txtInPut(&csvfile);
-
-    csvfile.open(QIODevice::ReadOnly);
+    // ---------- 1. 读文件 ----------
+    QFile csvfile(filename);
+    if (!csvfile.open(QIODevice::ReadOnly))
+    {
+        QMessageBox::warning(this, QStringLiteral("加载台账失败"),
+                             QStringLiteral("无法打开文件：\n%1").arg(filename));
+        return;
+    }
     QByteArray data = csvfile.readAll();
+    csvfile.close();
 
     QString csvText = QString::fromUtf8(data);
     if (csvText.contains(QChar::ReplacementCharacter))
@@ -1268,25 +1334,64 @@ void TunnelDetection::loadledgerFile(QString filename)
         csvText = QString::fromLocal8Bit(data);
     }
 
-    QStringList tempOption = csvText.split("\n");
-
-    //QStringList tempOption = txtInPut.readAll().split("\n"); // 每行以\n区分
-    QStringList tempbarbiaotou;
-    if (!tempOption.isEmpty())
+    const QStringList lines = csvText.split('\n'); // 每行以\n区分
+    const QStringList header = lines.value(0).remove('\r').split(','); // 表头
+    const int kMinCols = 19; // 代码里最多访问到 tempbar[18]
+    if (header.size() < kMinCols)
     {
-        tempbarbiaotou = tempOption.at(0).split(","); // 取回表头
+        QMessageBox::warning(this, QStringLiteral("加载台账失败"),
+                             QStringLiteral("表头列数不足(实际%1列，至少需要%2列)，请检查台账文件格式。")
+                                 .arg(header.size())
+                                 .arg(kMinCols));
+        return;
     }
 
-    // 取回检测结果，内容
-    for (int i = 1; i < tempOption.count(); i++)
+    // ---------- 2. 解析到临时容器，全部校验通过后才写入全局台账 ----------
+    std::vector<tunnel_data_struct> newLedger;
+    std::vector<int> lineNos; // 与 newLedger 一一对应的文件行号（表头为第1行）
+    QStringList errors;       // 致命问题：缺失/无法识别，会导致程序异常
+    QStringList warnings;     // 异常问题：起止里程方向与其他隧道不一致等
+
+    for (int i = 1; i < lines.count(); i++)
     {
-        QStringList tempbar = tempOption.at(i).split(","); // 一行中的单元格以，区分
-        if (tempbar.length() != tempbarbiaotou.length())
+        const QString line = QString(lines.at(i)).remove('\r');
+        // 跳过空行以及 Excel 导出的纯逗号行（",,,,,,"）
+        if (QString(line).remove(',').remove(' ').isEmpty())
+            continue;
+
+        const int lineNo = i + 1;
+        QStringList tempbar = line.split(','); // 一行中的单元格以，区分
+        const QString ident = QStringLiteral("第%1行[%2 %3]")
+                                  .arg(lineNo)
+                                  .arg(tempbar.value(7).trimmed(), tempbar.value(8).trimmed());
+
+        if (tempbar.size() != header.size())
         {
-            break;
+            errors << QStringLiteral("%1：列数不对(实际%2列，表头%3列)，数据可能缺失或多了逗号")
+                          .arg(ident)
+                          .arg(tempbar.size())
+                          .arg(header.size());
+            continue;
         }
+
+        // 起始/终止里程是必需项，缺失或无法识别都会导致后续崩溃
+        double sMil = 0.0, eMil = 0.0, cMil = 0.0;
+        QString reason;
+        const bool sOk = parseLedgerMileage(tempbar[12], &sMil, &reason);
+        if (!sOk)
+            errors << QStringLiteral("%1：起始里程%2").arg(ident, reason);
+        reason.clear();
+        const bool eOk = parseLedgerMileage(tempbar[14], &eMil, &reason);
+        if (!eOk)
+            errors << QStringLiteral("%1：终止里程%2").arg(ident, reason);
+        if (!sOk || !eOk)
+            continue;
+        // 中心里程不是关键数据：缺失/无效时用起止里程的中点代替
+        if (!parseLedgerMileage(tempbar[13], &cMil, &reason))
+            cMil = (sMil + eMil) / 2.0;
+
         tunnel_data_struct tunnel_data;
-        tunnel_data.ixh = tempbar[0].toInt();    // 序号
+        tunnel_data.ixh = tempbar[0].toInt();    // 序号（加载完成后会统一改成行序号）
         tunnel_data.object_type = tempbar[1];    // 检测对象类型：隧道、声屏障
         tunnel_data.bureau_name = tempbar[2];    // 局名
         tunnel_data.division_name = tempbar[3];  // 段名
@@ -1296,63 +1401,118 @@ void TunnelDetection::loadledgerFile(QString filename)
         tunnel_data.tunnelNumber = tempbar[7];   // 设备号
         tunnel_data.tunnelName = tempbar[8];     // 设备名称
         tunnel_data.tunnelCode = tempbar[9];     // 设备编码
-        tunnel_data.tunnelXingbie = tempbar[10]; // excel中的行别，指的是程序和comInfo中的隧道单双线，（原来是这样，新版程序改成和意思相对应了，这就需要新的处理程序重新适配，或兼容）
+        tunnel_data.tunnelXingbie = tempbar[10]; // excel中的行别，指的是程序和comInfo中的隧道单双线
         tunnel_data.tunnelType = tempbar[11];    // excel中的线别,指的是程序和comInfo中的隧道上下行
-
-        // 起始里程有时是double，单位是km，有时是k+
-        int KPos_s = tempbar[12].indexOf('K', 0);
-        if (KPos_s == -1)
-        {
-            tunnel_data.tunnel_startMil = tempbar[12].toFloat();
-        }
-        else
-        {
-            tunnel_data.tunnel_startMil = k_mil_to_km(tempbar[12]);
-        }
-        // 中心里程有时是double，单位是km，有时是k+
-        int KPos_c = tempbar[13].indexOf('K', 0);
-        if (KPos_c == -1)
-        {
-            tunnel_data.tunnel_centreMil = tempbar[13].toFloat(); //
-        }
-        else
-        {
-            tunnel_data.tunnel_centreMil = k_mil_to_km(tempbar[13]);
-        }
-        // 终止里程有时是double，单位是km，有时是k+
-        int KPos_e = tempbar[14].indexOf('K', 0);
-        if (KPos_e == -1)
-        {
-            tunnel_data.tunnel_endMil = tempbar[14].toFloat(); //
-        }
-        else
-        {
-            tunnel_data.tunnel_endMil = k_mil_to_km(tempbar[14]);
-        }
-
+        tunnel_data.tunnel_startMil = sMil;      // 起始里程(km)
+        tunnel_data.tunnel_centreMil = cMil;     // 中心里程(km)
+        tunnel_data.tunnel_endMil = eMil;        // 终止里程(km)
         tunnel_data.tunnel_length = qRound(tempbar[15].toFloat());                      // 设备长度
         tunnel_data.object_height = tempbar[16].toFloat();                              // 高度
         tunnel_data.equipment_name = tempbar[17];                                       // 检测设备
         tunnel_data.person_name = tempbar[18].remove(QChar('\r'), Qt::CaseInsensitive); // 检测人员
 
-        gtunnel_ledger_struct.push_back(tunnel_data);
-
-        if (gtunnel_ledger_struct.size() > 0)
-        {
-            // 显示线路名称
-            m_strLineName = gtunnel_ledger_struct.at(0).lineName;
-            ui->lineEdit_lineName->setText(m_strLineName);
-
-            m_bureau_name = gtunnel_ledger_struct.at(0).bureau_name;
-        }
-
-        // 显示隧道简表
-        showListControl(gtunnel_ledger_struct);
-
-        QFileInfo qfi(filename);
-        gprogram_tempInfor.tmp_path_file = qfi.absolutePath();
+        newLedger.push_back(tunnel_data);
+        lineNos.push_back(lineNo);
     }
-    csvfile.close();
+
+    if (newLedger.empty() && errors.isEmpty())
+    {
+        errors << QStringLiteral("台账中没有读取到任何数据行");
+    }
+
+    // ---------- 3. 起止里程方向一致性检查（以多数为准） ----------
+    int nInc = 0, nDec = 0; // 入口小出口大 / 入口大出口小
+    for (size_t k = 0; k < newLedger.size(); k++)
+    {
+        if (newLedger[k].tunnel_startMil < newLedger[k].tunnel_endMil)
+            nInc++;
+        else if (newLedger[k].tunnel_startMil > newLedger[k].tunnel_endMil)
+            nDec++;
+    }
+    const bool haveMajority = (nInc != nDec);
+    const bool majorityInc = (nInc > nDec);
+    for (size_t k = 0; k < newLedger.size(); k++)
+    {
+        const tunnel_data_struct &t = newLedger[k];
+        const QString ident = QStringLiteral("第%1行[%2 %3]")
+                                  .arg(lineNos[k])
+                                  .arg(t.tunnelNumber.trimmed(), t.tunnelName.trimmed());
+        const QString range = QStringLiteral("(起始%1，终止%2)")
+                                  .arg(t.tunnel_startMil, 0, 'f', 3)
+                                  .arg(t.tunnel_endMil, 0, 'f', 3);
+        if (t.tunnel_startMil == t.tunnel_endMil)
+        {
+            warnings << QStringLiteral("%1：起始里程与终止里程相同%2").arg(ident, range);
+        }
+        else if (haveMajority && ((t.tunnel_startMil < t.tunnel_endMil) != majorityInc))
+        {
+            warnings << QStringLiteral("%1：起止里程方向与其他隧道相反，其他为%2%3")
+                            .arg(ident,
+                                 majorityInc ? QStringLiteral("入口小里程、出口大里程")
+                                             : QStringLiteral("入口大里程、出口小里程"),
+                                 range);
+        }
+    }
+    if (!haveMajority && (nInc + nDec) > 1)
+    {
+        warnings << QStringLiteral("入口小→出口大与入口大→出口小的隧道数量相同(各%1条)，无法判断哪些数据有误，请检查整张台账。").arg(nInc);
+    }
+
+    // ---------- 4. 弹窗提醒 ----------
+    auto showIssues = [this](QMessageBox::Icon icon, const QString &title, const QString &head,
+                             const QStringList &items, QMessageBox::StandardButtons btns) -> int
+    {
+        const int kMaxShow = 10;
+        QString text = head;
+        for (int k = 0; k < items.size() && k < kMaxShow; ++k)
+            text += QStringLiteral("\n") + items.at(k);
+        if (items.size() > kMaxShow)
+            text += QStringLiteral("\n……（共%1处，完整列表见“显示详细信息”）").arg(items.size());
+        QMessageBox box(icon, title, text, btns, this);
+        if (items.size() > kMaxShow)
+            box.setDetailedText(items.join(QStringLiteral("\n")));
+        if (btns & QMessageBox::No)
+            box.setDefaultButton(QMessageBox::No);
+        return box.exec();
+    };
+
+    if (!errors.isEmpty())
+    {
+        showIssues(QMessageBox::Critical, QStringLiteral("台账数据有误"),
+                   QStringLiteral("台账存在缺失或无法识别的数据，已取消加载。\n请修正csv文件后重新加载：\n"),
+                   errors + warnings, QMessageBox::Ok);
+        return; // 全局台账保持原样，不会被半截数据污染
+    }
+    if (!warnings.isEmpty())
+    {
+        const int ret = showIssues(QMessageBox::Warning, QStringLiteral("台账数据异常"),
+                                   QStringLiteral("发现以下数据可能有误，继续加载会导致自动模式无法正常触发这些隧道：\n"),
+                                   warnings, QMessageBox::Yes | QMessageBox::No);
+        if (ret != QMessageBox::Yes)
+            return;
+        // 提示框文案里的“是否继续”由按钮含义表达：Yes=仍然加载
+    }
+
+    // ---------- 5. 校验通过，写入全局台账 ----------
+    // 序号统一按行顺序重排：自动模式里用 ixh-1 当表格行号，csv序号为空/不连续会越界崩溃
+    for (size_t k = 0; k < newLedger.size(); k++)
+        newLedger[k].ixh = static_cast<int>(k) + 1;
+
+    gtunnel_ledger_struct = newLedger; // 整体替换，重复加载不会再叠加旧数据
+
+    QFileInfo qfinfor(filename);
+    m_ledgerFileName = Get_imgName_infor(qfinfor.fileName());
+    m_csvPathFileName = filename; // 记录用于下次自动加载
+
+    // 显示线路名称
+    m_strLineName = gtunnel_ledger_struct.at(0).lineName;
+    ui->lineEdit_lineName->setText(m_strLineName);
+    m_bureau_name = gtunnel_ledger_struct.at(0).bureau_name;
+
+    // 显示隧道简表
+    showListControl(gtunnel_ledger_struct);
+
+    gprogram_tempInfor.tmp_path_file = qfinfor.absolutePath();
     WriteDefaultPara();
 }
 void TunnelDetection::init_tableWidget()
@@ -1400,6 +1560,8 @@ void TunnelDetection::showListControl(std::vector<tunnel_data_struct> td_tmp)
 {
     ui->tableWidget->clear();
     init_tableWidget();
+    if (ui->tableWidget->rowCount() < static_cast<int>(td_tmp.size()))
+        ui->tableWidget->setRowCount(static_cast<int>(td_tmp.size())); // 台账行数超过Table_rows时扩容，避免item为空崩溃
     for (int i = 0; i < td_tmp.size(); i++)
     {
         for (int j = 0; j < m_tableWidget_cow; j++)

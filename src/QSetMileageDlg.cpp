@@ -7,9 +7,11 @@ QSetMileageDlg::QSetMileageDlg(QMilThd *milDetect, QWidget *parent)
     ui->setupUi(this);
 
     set_milDetect = milDetect;
-    setWindowFlags((windowFlags() & ~Qt::WindowCloseButtonHint));
+
+    // 去掉标题栏的“?”帮助按钮，保留右上角“X”关闭按钮（所有对象类型都可退出对话框）
     Qt::WindowFlags flags = windowFlags();
     flags &= ~Qt::WindowContextHelpButtonHint;
+    flags |= Qt::WindowCloseButtonHint;
     setWindowFlags(flags);
 
     ui->lineEdit_smil->setMinimumWidth(120);
@@ -35,18 +37,8 @@ QSetMileageDlg::QSetMileageDlg(QMilThd *milDetect, QWidget *parent)
     m_pButtonGroup->addButton(ui->radioButton_pulse);
 
     ui->radioButton_gyk->setCheckable(true);
-    if (g_program_setInfor.ObjectType == QStringLiteral("无砟轨道"))
-    {
-        ui->radioButton_pulse->setChecked(true);
-        ui->radioButton_gyk->setEnabled(false);
-        ui->groupBox_set->hide();
-        m_milMode = 1;
-    }
-    else
-    {
-        ui->radioButton_gyk->setChecked(true);
-        m_milMode = 0;
-    }
+    // 按对象类型设置默认里程模式和控件显示
+    applyObjectType();
     connect(m_pButtonGroup, SIGNAL(buttonClicked(QAbstractButton *)), this, SLOT(onpButtonGroupClicked(QAbstractButton *)));
     //	ui->groupBox->hide();
 
@@ -80,6 +72,23 @@ QSetMileageDlg::QSetMileageDlg(QMilThd *milDetect, QWidget *parent)
 QSetMileageDlg::~QSetMileageDlg()
 {
     delete ui;
+}
+
+// 根据 g_program_setInfor.ObjectType 设置默认里程模式（只改默认选中项，其他控件显示/可用状态与其他类型一致）
+// 无砟轨道：默认选中“使用脉冲计数里程”；其他类型：默认选中“使用车载定位系统里程”
+void QSetMileageDlg::applyObjectType()
+{
+    const bool isGD = (g_program_setInfor.ObjectType == QStringLiteral("无砟轨道"));
+    if (isGD)
+    {
+        ui->radioButton_pulse->setChecked(true);
+        m_milMode = 1;
+    }
+    else
+    {
+        ui->radioButton_gyk->setChecked(true);
+        m_milMode = 0;
+    }
 }
 
 void QSetMileageDlg::initStart()
@@ -156,14 +165,15 @@ void QSetMileageDlg::onpButtonGroupClicked(QAbstractButton *button)
 
 void QSetMileageDlg::on_pushButton_set()
 {
-    if (g_program_setInfor.ObjectType == QStringLiteral("无砟轨道"))
+    QString ss = ui->lineEdit_smil->text();
+    QString ee = ui->lineEdit_emil->text();
+    // 无砟轨道：起止里程未填写时只关闭对话框，避免空值被当成0写入
+    if (g_program_setInfor.ObjectType == QStringLiteral("无砟轨道") &&
+        (ss.trimmed().isEmpty() || ee.trimmed().isEmpty()))
     {
         this->hide();
         return;
     }
-
-    QString ss = ui->lineEdit_smil->text();
-    QString ee = ui->lineEdit_emil->text();
     emit Mil_over_signals(ss, ee);
     this->hide();
 }
