@@ -1795,137 +1795,147 @@ void TunnelDetection::readData()
 }
 void TunnelDetection::gyk_readData()
 {
-    // 处理接收到的数据
-    // 解析出实时里程和速度
-    // 正常数据帧长172字节
-    // 1002005011000100050038006701000000000000000000000000000017000000000000000000010000cf39c005129c526100000006040000ff5d19115f002000020000000000002bfd2a082232630100007efc0b1003
-    // 100200501100010005003800670080002020202000000bd50309a500530005000000000000002ee200683930009f20a86146000020040c1010048748065f0020000200000009c97a0715071c3109e901000040517c1003100200129100a500020122ea0000033e0009a5001010781003
-    bool milOk = false; // 本帧里程是否被采纳
-    QByteArray recvData = serialPort->readAll();
-    //	qDebug() << "Received1:" << recvData.toHex();
-    int recv_length = recvData.size();
-    // 	qDebug() << "Length using size1(): " << recv_length;
-    responseData += recvData;
-    int response_length = responseData.size();
-    // 	qDebug() << "Received2:" << responseData.toHex();
-    // 	qDebug() << "Length using size2(): " << response_length;
-
-    QByteArray ba; // 数据帧头1002
-    ba.resize(2);  // 设置字节数组的大小
-    ba[0] = 0x10;  // 赋值
-    ba[1] = 0x02;
-
-    int startPos = responseData.indexOf(ba);
-    if (startPos == -1) // 没有帧头
-    {
+    // 报文格式（DLE转义，样本见 baowen.txt）：
+    //   10 02 | 长度(2字节，大端) | 类型 | 数据... | 10 03
+    //   数据里的 0x10 一律发成 10 10；所以只有“不属于 10 10 转义”的 10 03 才是帧尾。
+    //   例如数据里的 0x10 0x03 会发成 10 10 03，其中“10 03”是数据而不是帧尾。
+    //   （旧版直接 indexOf("1003") 会把它误判为帧尾，帧被截成不足80字节后被整帧丢弃，
+    //    于是这类车的里程/速度一直是0。）
+    //   长度字段 = 类型字节起到帧尾前的字节数（去转义后），即 去转义内容总长 = 长度+2。
+    //   帧类型0x11的长帧里含时间/速度/公里标；类型0x91等短帧不含里程，直接忽略。
+    responseData += serialPort->readAll();
+    if (responseData.size() > 4096) // 防止异常数据无限增长
         responseData.clear();
-        return;
-    }
-    QByteArray wei; // 尾巴1003
-    wei.resize(2);  // 设置字节数组的大小
-    wei[0] = 0x10;  // 赋值
-    wei[1] = 0x03;
 
-    int stopPos = responseData.indexOf(wei);
-    if (stopPos == -1) // 没有帧尾
+    const int n = responseData.size();
+    int i = 0;
+    int consumed = 0;      // 已处理完、可丢弃的字节数
+    int frameStart = -1;   // 当前帧头位置，-1表示不在帧内
+    QByteArray payload;    // 去转义后的帧内容（不含 10 02 / 10 03）
+
+    while (i < n)
     {
-        return;
-    }
-
-    // 此时既有有帧头，也有帧尾
-    qDebug() << "Received org:" << responseData.toHex();
-    qDebug() << "Length using size(): " << response_length;
-
-    // 有头有尾，就截取
-    QByteArray baohan_tou_wei_Data = responseData.mid(startPos, stopPos + 1 + 3);
-    responseData = baohan_tou_wei_Data;
-    qDebug() << "Received jiequ:" << responseData.toHex();
-    qDebug() << "Length using size(): " << responseData.size();
-
-    // 通过帧定义长度判断一下，不符合的清除，重新接收
-    if (responseData.size() < 80) // 协议给的帧85,86？
-    {
-        responseData.clear();
-        return;
-    }
-    QByteArray dle; // DLE判断1010
-    dle.resize(2);
-    dle[0] = 0x10;
-    dle[1] = 0x10;
-
-    int fromStartPos = 0;
-    while (1)
-    {
-        int startPos_dle = responseData.indexOf(dle, fromStartPos);
-        if (startPos_dle == -1)
+        const unsigned char b = static_cast<unsigned char>(responseData.at(i));
+        if (frameStart < 0)
         {
-            break;
-        }
-        // 去掉一个DLE（10）
-        responseData.remove(startPos_dle, 1);
-        qDebug() << "Received del DLE:" << responseData.toHex();
-        qDebug() << "Length using size(): " << responseData.size();
-
-        fromStartPos = startPos_dle + 1;
-    }
-    //	if (startPos != -1)
-    {
-        //	startPos = responseData.indexOf(ba);
-        QByteArray baohan_tou_Data = responseData; // responseData.mid(startPos, responseData.length() - startPos);
-        qDebug() << "Received lijc:" << baohan_tou_Data.toHex();
-        qDebug() << "Length using size(): " << baohan_tou_Data;
-
-        QByteArray shijian = baohan_tou_Data.mid(45, 4);    // 第46字节，长度4个
-        QByteArray sudu = baohan_tou_Data.mid(49, 3);       // 第50字节，长度3个
-        QByteArray gonglibiao = baohan_tou_Data.mid(57, 3); // 第58字节，长度3个
-
-        qDebug() << "Received time:" << shijian.toHex();
-        qDebug() << "Received speed:" << sudu.toHex();
-        qDebug() << "Received mil:" << gonglibiao.toHex();
-
-        // 恢复公里标数值
-        QByteArray milByteArray;
-        milByteArray = gonglibiao.mid(2, 1) + gonglibiao.mid(1, 1) + gonglibiao.mid(0, 1);
-        qDebug() << "Received:" << gonglibiao.toHex();
-
-        // 去掉B23和B22
-        milByteArray[0] = milByteArray[0] & 0x3F;
-        milByteArray[1] = milByteArray[1] & 0xFF;
-        milByteArray[2] = milByteArray[2] & 0xFF;
-        qDebug() << "Received:" << milByteArray.toHex();
-
-        // 界面刷新显示里程
-        bool ok;
-        int value1 = milByteArray.toHex().toInt(&ok, 16);
-        double m_dmil_GYK_tmp = value1 / 1000.0;
-        //	qDebug() << "Received:" << m_dmil_GYK_tmp;
-
-        // 过滤不正常的gyk里程：与上次采纳值相比，超出时速0-120km/h可能走过的距离，视为跳变，不采纳
-        milOk = acceptGykMileage(m_dmil_GYK_tmp);
-        if (milOk)
-        {
-            m_dmil_GYK = m_dmil_GYK_tmp;
+            // 帧外：只找帧头 10 02
+            if (b != 0x10)
+            {
+                ++i;
+                consumed = i;
+                continue;
+            }
+            if (i + 1 >= n)
+                break; // 只收到半个DLE，等后续字节
+            if (static_cast<unsigned char>(responseData.at(i + 1)) == 0x02)
+            {
+                frameStart = i;
+                payload.clear();
+                i += 2;
+            }
+            else
+            {
+                ++i;
+                consumed = i;
+            }
+            continue;
         }
 
-        if (milOk) m_dmil_GYK_his = m_dmil_GYK;
+        // 帧内
+        if (b != 0x10)
+        {
+            payload.append(static_cast<char>(b));
+            ++i;
+            if (payload.size() > 1024) // 异常超长，丢弃本帧
+            {
+                frameStart = -1;
+                consumed = i;
+            }
+            continue;
+        }
+        if (i + 1 >= n)
+            break; // 等后续字节
+        const unsigned char nb = static_cast<unsigned char>(responseData.at(i + 1));
+        if (nb == 0x10) // 转义的数据字节 0x10
+        {
+            payload.append(static_cast<char>(0x10));
+            i += 2;
+        }
+        else if (nb == 0x03) // 真正的帧尾
+        {
+            i += 2;
+            consumed = i;
+            frameStart = -1;
 
-        // 恢复速度数值
-        QByteArray speedByteArray;
-        speedByteArray = sudu.mid(2, 1) + sudu.mid(1, 1) + sudu.mid(0, 1);
-        speedByteArray[0] = speedByteArray[0] & 0x00;
-        speedByteArray[1] = speedByteArray[1] & 0x03;
-        speedByteArray[2] = speedByteArray[2] & 0xFF;
+            // ---- 一帧完整：校验并解析 ----
+            if (payload.size() < 4)
+                continue;
+            const int lenField = (static_cast<unsigned char>(payload.at(0)) << 8) |
+                                 static_cast<unsigned char>(payload.at(1));
+            if (payload.size() != lenField + 2)
+            {
+                qWarning() << "GYK frame length mismatch, drop. field:" << lenField
+                           << "actual:" << payload.size() << payload.toHex();
+                continue;
+            }
+            // 还原成带 10 02 / 10 03 的完整帧，沿用原来的字节偏移
+            QByteArray frame;
+            frame.append(static_cast<char>(0x10));
+            frame.append(static_cast<char>(0x02));
+            frame.append(payload);
+            frame.append(static_cast<char>(0x10));
+            frame.append(static_cast<char>(0x03));
+            if (frame.size() < 60) // 短帧（如类型0x91）不含里程，忽略
+                continue;
 
-        // 界面刷新显示速度
-        bool ok1;
-        int spd = speedByteArray.toHex().toInt(&ok1, 16);
-        if (milOk) m_dspeed_GYK = spd; // 跳变帧的速度同样不采纳
-        //	ui.lcdNumber_spe->display(m_dspeed_GYK);
-        qDebug() << "Received speed :" << m_dspeed_GYK;
+            QByteArray shijian = frame.mid(45, 4);    // 第46字节，长度4个
+            QByteArray sudu = frame.mid(49, 3);       // 第50字节，长度3个
+            QByteArray gonglibiao = frame.mid(57, 3); // 第58字节，长度3个
+
+            // 恢复公里标数值（小端3字节，去掉B23和B22）
+            QByteArray milByteArray = gonglibiao.mid(2, 1) + gonglibiao.mid(1, 1) + gonglibiao.mid(0, 1);
+            milByteArray[0] = milByteArray[0] & 0x3F;
+            const int value1 = milByteArray.toHex().toInt(nullptr, 16);
+            const double m_dmil_GYK_tmp = value1 / 1000.0;
+
+            // 恢复速度数值
+            QByteArray speedByteArray = sudu.mid(2, 1) + sudu.mid(1, 1) + sudu.mid(0, 1);
+            speedByteArray[0] = speedByteArray[0] & 0x00;
+            speedByteArray[1] = speedByteArray[1] & 0x03;
+            const int spd = speedByteArray.toHex().toInt(nullptr, 16);
+
+            qDebug() << "GYK frame time:" << shijian.toHex() << "speed:" << spd
+                     << "mil:" << QString::number(m_dmil_GYK_tmp, 'f', 3);
+
+            // 过滤不正常的gyk里程：与上次采纳值相比，超出时速0-120km/h可能走过的距离，视为跳变，不采纳
+            if (acceptGykMileage(m_dmil_GYK_tmp))
+            {
+                m_dmil_GYK = m_dmil_GYK_tmp;
+                m_dmil_GYK_his = m_dmil_GYK;
+                m_dspeed_GYK = spd; // 跳变帧的速度同样不采纳
+                m_milDirect->SetZero(); // 丢弃帧不清零脉冲，修正里程继续基于上次有效GYK累加
+            }
+        }
+        else if (nb == 0x02) // 帧内又出现帧头：上一帧不完整，丢弃，从这里重新开始
+        {
+            frameStart = i;
+            payload.clear();
+            i += 2;
+        }
+        else // 非法转义序列：丢弃本帧
+        {
+            qWarning() << "GYK invalid DLE sequence, drop frame";
+            frameStart = -1;
+            i += 2;
+            consumed = i;
+        }
     }
-    responseData.clear();
-    //	serialPort->clear(); //清空缓存区
-    if (milOk) m_milDirect->SetZero(); // 丢弃帧不清零脉冲，修正里程继续基于上次有效GYK累加
+
+    // 保留尚未收完的数据（半个帧/半个DLE），其余丢弃
+    if (frameStart >= 0)
+        responseData = responseData.mid(frameStart);
+    else
+        responseData = responseData.mid(consumed);
 }
 void TunnelDetection::timerUpDateprogress()
 {
