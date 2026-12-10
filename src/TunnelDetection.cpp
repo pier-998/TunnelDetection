@@ -127,6 +127,7 @@ TunnelDetection::TunnelDetection(QWidget* parent)
         Layout_cam->addWidget(label_isConnect[i], 0, 2);
         label_isConnect[i]->setAlignment(Qt::AlignCenter);
         label_isConnect[i]->setObjectName("statusChip");
+        ModernStyle::setChip(label_isConnect[i], QStringLiteral("未连接"), "warn");
         label_isConnect[i]->setMaximumHeight(22);
 
         // 是否存储
@@ -134,6 +135,7 @@ TunnelDetection::TunnelDetection(QWidget* parent)
         Layout_cam->addWidget(label_isSave[i], 0, 3);
         label_isSave[i]->setAlignment(Qt::AlignCenter);
         label_isSave[i]->setObjectName("statusChip");
+        ModernStyle::setChip(label_isSave[i], QStringLiteral("未存储"), "idle");
         label_isSave[i]->setMaximumHeight(22);
 
         upLayout->addLayout(Layout_cam);
@@ -309,20 +311,21 @@ TunnelDetection::TunnelDetection(QWidget* parent)
     ui->label_lineXB->setMinimumWidth(70);
     ui->label_milDir->setMinimumWidth(70);
     ui->label_chetouDir->setMinimumWidth(70);
-    ui->lineEdit_lineName->setMinimumWidth(120);
-    ui->lineEdit_decTime->setMinimumWidth(120);
+    ui->lineEdit_lineName->setMinimumWidth(170);
+    ui->lineEdit_decTime->setMinimumWidth(170);
 
     const int screenWidth = mRect.width();
-    int CamLayout_width = qBound(220, screenWidth * 13 / 100, 320);
+    int CamLayout_width = qBound(300, screenWidth * 16 / 100, 360); // 下限300，保证行车/位置信息内容显示完整
     if (g_program_setInfor.ObjectType == QStringLiteral("无砟轨道"))
     {
-        CamLayout_width = qBound(220, screenWidth * 23 / 100, 300);
+        CamLayout_width = qBound(300, screenWidth * 23 / 100, 330);
     }
     m_tableWidget_width = qMax(760, screenWidth - CamLayout_width * 2 - 20);
     init_tableWidget();
 
     QGroupBox *CamLayout1_groupBox = new QGroupBox(QStringLiteral("行车信息"));
     CamLayout1_groupBox->setAlignment(Qt::AlignCenter);
+    CamLayout1_groupBox->setMinimumWidth(CamLayout_width);
     CamLayout1_groupBox->setMaximumWidth(CamLayout_width);
     // 用外层布局上下加 stretch 使内部控件整体上下居中
     QVBoxLayout *wrapper1 = new QVBoxLayout();
@@ -370,7 +373,7 @@ TunnelDetection::TunnelDetection(QWidget* parent)
     CamLayout2->addWidget(LineEdit_emil, 3, 1, 1, 2);
     Mil_over_slots(m_strStartMil, m_strEndMil);
 
-    QLabel *label_cunchu = new QLabel(QStringLiteral("磁盘容量："));
+    QLabel *label_cunchu = new QLabel(QStringLiteral("剩余/总量："));
     LineEdit_cunchu = new QLineEdit;
     LineEdit_cunchu->setReadOnly(true);
     label_cunchu->setAlignment(Qt::AlignRight);
@@ -388,6 +391,7 @@ TunnelDetection::TunnelDetection(QWidget* parent)
 
     QGroupBox *CamLayout2_groupBox = new QGroupBox(QStringLiteral("位置信息"));
     CamLayout2_groupBox->setAlignment(Qt::AlignCenter);
+    CamLayout2_groupBox->setMinimumWidth(CamLayout_width);
     CamLayout2_groupBox->setMaximumWidth(CamLayout_width);
     // 用外层布局上下加 stretch 使内部控件整体上下居中
     QVBoxLayout *wrapper2 = new QVBoxLayout();
@@ -2214,8 +2218,11 @@ void TunnelDetection::timer_diskcapacity_progress()
     qint64 BFree = storage->bytesFree() / 1024 / 1024 / 1024;
     qint64 BTotal = storage->bytesTotal() / 1024 / 1024 / 1024;
 
-    QString strcontext = QString(QStringLiteral("%1盘，剩余%2GB，总量%3GB")).arg(strRootPath.left(1)).arg(BFree).arg(BTotal);
+    // 紧凑显示：C盘 123 / 456 GB（剩余 / 总量），完整说明放在悬浮提示里
+    QString strcontext = QString(QStringLiteral("%1盘 %2 / %3 GB")).arg(strRootPath.left(1)).arg(BFree).arg(BTotal);
     LineEdit_cunchu->setText(strcontext);
+    LineEdit_cunchu->setCursorPosition(0);
+    LineEdit_cunchu->setToolTip(QString(QStringLiteral("%1盘，剩余%2GB，总量%3GB")).arg(strRootPath.left(1)).arg(BFree).arg(BTotal));
 }
 
 /////连接相机/////////////////////////////////////////////////////////////////////
@@ -2328,7 +2335,7 @@ bool TunnelDetection::initCamera(int iSumNum)
             continue;
         else
             //	emit runThd_signals(i);
-            label_isConnect[i]->setText(QStringLiteral("已连接"));
+            ModernStyle::setChip(label_isConnect[i], QStringLiteral("已连接"), "ok");
         g_isConnect[i] = true;
 
 		// Config.xml 是手动参数的权威来源：各品牌相机连接后统一下发并回读。
@@ -2724,7 +2731,7 @@ void TunnelDetection::raiseMileageAlarm(int idx, const QString& text)
         for (int j = 0; j < m_tableWidget_cow; ++j)
         {
             QTableWidgetItem *cell = ui->tableWidget->item(idx, j);
-            if (cell) cell->setBackground(QBrush(QColor(255, 140, 0)));
+            if (cell) cell->setBackground(QBrush(ModernStyle::rowAlarm()));
         }
         QTableWidgetItem *result = ui->tableWidget->item(idx, icow_table_result);
         if (result) result->setToolTip(stored);
@@ -3523,7 +3530,7 @@ void TunnelDetection::dealjuli()
                 tunnel_data_struct td = gtunnel_ledger_struct.at(i);
                 for (int j = 0; j < m_tableWidget_cow; j++)
                 {
-                    ui->tableWidget->item(i, j)->setBackground(QBrush(QColor(0, 255, 0)));
+                    ui->tableWidget->item(i, j)->setBackground(QBrush(ModernStyle::rowDone()));
                 }
 
                 // 列表控件的滚动条自动跟随
@@ -3553,7 +3560,7 @@ void TunnelDetection::dealjuli()
             {
                 for (int j = 0; j < m_tableWidget_cow; j++)
                 {
-                    ui->tableWidget->item(i, j)->setBackground(QBrush(isMileageAlarmRow(i) ? QColor(255, 140, 0) : QColor(255, 255, 0)));
+                    ui->tableWidget->item(i, j)->setBackground(QBrush(isMileageAlarmRow(i) ? ModernStyle::rowAlarm() : ModernStyle::rowActive()));
                 }
             }
         }
@@ -3568,7 +3575,7 @@ void TunnelDetection::dealjuli()
                 tunnel_data_struct td = gtunnel_ledger_struct.at(i);
                 for (int j = 0; j < m_tableWidget_cow; j++)
                 {
-                    ui->tableWidget->item(i, j)->setBackground(QBrush(QColor(0, 255, 0)));
+                    ui->tableWidget->item(i, j)->setBackground(QBrush(ModernStyle::rowDone()));
                 }
 
                 // 列表控件的滚动条自动跟随
@@ -3598,7 +3605,7 @@ void TunnelDetection::dealjuli()
             {
                 for (int j = 0; j < m_tableWidget_cow; j++)
                 {
-                    ui->tableWidget->item(i, j)->setBackground(QBrush(isMileageAlarmRow(i) ? QColor(255, 140, 0) : QColor(255, 255, 0)));
+                    ui->tableWidget->item(i, j)->setBackground(QBrush(isMileageAlarmRow(i) ? ModernStyle::rowAlarm() : ModernStyle::rowActive()));
                 }
             }
         }
@@ -3654,7 +3661,7 @@ void TunnelDetection::failAutomaticAcquisition(int tunnelIndex, const QString& e
     for (int column = 0; column < m_tableWidget_cow; ++column)
     {
         QTableWidgetItem* item = ui->tableWidget->item(tunnelIndex, column);
-        if (item) item->setBackground(QBrush(QColor(255, 190, 100)));
+        if (item) item->setBackground(QBrush(ModernStyle::rowAlarm()));
     }
     QTableWidgetItem* result = ui->tableWidget->item(tunnelIndex, icow_table_result);
     if (result)
@@ -3727,6 +3734,9 @@ void TunnelDetection::disConnect()
     {
         MV_CC_Finalize();
     }
+    // 状态胶囊复位为“未连接”
+    for (int i = 0; i < g_program_setInfor.CameraNumber; i++)
+        ModernStyle::setChip(label_isConnect[i], QStringLiteral("未连接"), "warn");
 }
 //////图像数据存储////////////////////////////////////////////////////////////////////
 void TunnelDetection::updateAutoExposureContext()
@@ -3899,7 +3909,7 @@ void TunnelDetection::startAcqActionSlot()
             if (m_pCamera[i] != NULL && g_isSave[i].load())
             {
                 m_pCamera[i]->StartAcquisition();
-                label_isSave[i]->setText(QStringLiteral("等待数据"));
+                ModernStyle::setChip(label_isSave[i], QStringLiteral("等待数据"), "wait");
             }
         }
     }
@@ -4035,7 +4045,7 @@ bool TunnelDetection::startSaveImage(QString sdNumber, QString sdName)
         if (g_cameraInfor[i].isWork == 1 && m_pCamera[i] != NULL && g_isSave[i].load())
         {
             m_pCamera[i]->StartAcquisition();
-            label_isSave[i]->setText(QStringLiteral("等待数据"));
+            ModernStyle::setChip(label_isSave[i], QStringLiteral("等待数据"), "wait");
         }
     }
     qInfo() << "Automatic acquisition started:" << sdNumber << sdName
@@ -4183,12 +4193,12 @@ void TunnelDetection::viewHelpActionSlot()
 void TunnelDetection::save_thread_slots(int iChlV)
 {
     if (g_isSave[iChlV].load())
-        label_isSave[iChlV]->setText(QStringLiteral("正在存储"));
+        ModernStyle::setChip(label_isSave[iChlV], QStringLiteral("正在存储"), "saving");
 }
 void TunnelDetection::stop_save_thread_slots(int iChlV)
 {
     if (!g_isSave[iChlV].load() && label_isSave[iChlV]->text() != QStringLiteral("存储失败"))
-        label_isSave[iChlV]->setText(QStringLiteral("停止存储"));
+        ModernStyle::setChip(label_isSave[iChlV], QStringLiteral("停止存储"), "idle");
 }
 bool TunnelDetection::eventFilter(QObject *watched, QEvent *event)
 {
@@ -4221,7 +4231,7 @@ void TunnelDetection::save_error_slots(int iChlV, QString error)
         updateAutoExposureContext();
     }
     if (iChlV >= 0 && iChlV < MAXCAMNUM && label_isSave[iChlV] != NULL)
-        label_isSave[iChlV]->setText(QStringLiteral("存储失败"));
+        ModernStyle::setChip(label_isSave[iChlV], QStringLiteral("存储失败"), "error");
     statusbar->showMessage(QStringLiteral("通道 %1 存储失败：%2").arg(iChlV + 1).arg(error));
     qCritical() << "Storage failure channel" << (iChlV + 1) << error;
     if (timerprogress_auto->isActive() && m_autoSaving && !save_start_flag &&

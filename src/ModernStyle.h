@@ -2,7 +2,10 @@
 // 隧道图像采集程序 —— 现代浅色主题（第一版，试探性）
 // 用法：在主窗口构造函数末尾调用  setStyleSheet(ModernStyle::sheet());
 // 颜色集中在 Palette 里，后面想换主题/强调色只改这里。
+#include <QColor>
+#include <QLabel>
 #include <QString>
+#include <QStyle>
 
 namespace ModernStyle {
 
@@ -19,6 +22,21 @@ struct Palette {
     const char *lcdBg     = "#0F172A";
     const char *lcdFg     = "#34D399";
 };
+
+// 台账表行底色（低饱和，替代原来的纯绿/纯黄/亮橙）
+inline QColor rowDone()   { return QColor(0xD9, 0xEE, 0xDF); } // 已完成：柔绿
+inline QColor rowActive() { return QColor(0xFF, 0xF3, 0xCF); } // 正在检测：柔黄
+inline QColor rowAlarm()  { return QColor(0xFC, 0xDD, 0xBC); } // 提示/异常：柔橙
+
+// 设置状态胶囊的文字和状态色。state: idle(默认灰) / warn / ok / wait / saving / error
+inline void setChip(QLabel *label, const QString &text, const char *state)
+{
+    if (!label) return;
+    label->setText(text);
+    label->setProperty("state", state);
+    label->style()->unpolish(label);
+    label->style()->polish(label);
+}
 
 inline QString sheet()
 {
@@ -76,7 +94,13 @@ QPushButton[variant="primary"]:disabled { background: #CBD5E1; border-color: #CB
 /* ---------- 相机状态区 / 图像显示区 ---------- */
 QLabel { background: transparent; }
 QLabel#camTitle { font-size: 15px; font-weight: bold; color: @text@; }
-QLabel#statusChip { background: #E2E8F0; color: #475569; border-radius: 10px; padding: 1px 10px; font-size: 14px; font-weight: bold; }
+QLabel#statusChip { background: #E8ECF1; color: #64748B; border-radius: 10px; padding: 1px 10px; font-size: 13px; font-weight: bold; }
+/* 相机状态胶囊：低饱和柔和色，靠 state 属性切换（见 ModernStyle::setChip） */
+QLabel#statusChip[state="warn"]   { background: #FBF3D5; color: #8A6D1D; }  /* 未连接：微黄提示 */
+QLabel#statusChip[state="ok"]     { background: #E1F0E6; color: #2F6B45; }  /* 已连接：柔绿 */
+QLabel#statusChip[state="wait"]   { background: #ECE8F6; color: #5B4F8C; }  /* 等待数据：淡紫 */
+QLabel#statusChip[state="saving"] { background: #DDE9F7; color: #2D5A93; }  /* 正在存储：柔蓝 */
+QLabel#statusChip[state="error"]  { background: #F7E1E1; color: #99403F; }  /* 存储失败：柔红 */
 QLabel#imgView { background: @dark@; border: 1px solid #1E293B; border-radius: 6px; color: #64748B; font-size: 14px; }
 
 QLCDNumber { background: @lcdBg@; color: @lcdFg@; border: 1px solid #1E293B; border-radius: 6px; }
