@@ -28,6 +28,7 @@ QSetMileageDlg::QSetMileageDlg(QMilThd *milDetect, QWidget *parent)
     ui->label_mil_emil_unit->setStyleSheet("font: bold 24px;");
 
     connect(ui->pushButton_set, &QPushButton::clicked, this, &QSetMileageDlg::on_pushButton_set);
+    ui->pushButton_set->setProperty("variant", "primary");
     connect(ui->pushButton_QingLing, &QPushButton::clicked, this, &QSetMileageDlg::on_pushButton_QingLing);
     ui->pushButton_QingLing->hide();
 

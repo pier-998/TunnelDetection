@@ -9,6 +9,8 @@
         <file>images/disconnect.png</file>
         <file>images/start.png</file>
         <file>images/stop.png</file>
+        <file>images/app.png</file>
+        <file>images/app.ico</file>
         <!-- 其他用到的图片都加进来 -->
     </qresource>
 </RCC>

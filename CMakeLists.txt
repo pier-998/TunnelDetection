@@ -2,6 +2,11 @@ cmake_minimum_required(VERSION 3.24)
 
 project(TunnelDetection LANGUAGES CXX)
 
+# Windows 资源编译器：用于给 exe 嵌入程序图标（TunnelDetection.rc -> images/app.ico）
+if(WIN32)
+    enable_language(RC)
+endif()
+
 set(TUNNEL_BUILD_ID "0.2.0-fieldtrial-20260826" CACHE STRING "Build identifier written to Zarr manifests")
 
 set(CMAKE_INCLUDE_CURRENT_DIR ON)
@@ -116,6 +121,14 @@ add_executable(${PROJECT_NAME}
     ${PROJECT_SOURCES}
     resources.qrc
 )
+
+# exe 图标（资源管理器/任务栏固定图标）。aux_source_directory 不会收集 .rc，必须显式添加。
+if(WIN32)
+    target_sources(${PROJECT_NAME} PRIVATE TunnelDetection.rc)
+    # app.ico 更新后让 rc 自动重新编译
+    set_source_files_properties(TunnelDetection.rc PROPERTIES
+        OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/images/app.ico")
+endif()
 
 target_compile_definitions(${PROJECT_NAME} PRIVATE
     NOMINMAX

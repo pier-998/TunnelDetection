@@ -27,6 +27,7 @@ QSetLightDlg::QSetLightDlg(QMilThd *milDetect, QWidget *parent,
 
     ui->pushButton_openGaizi->setMinimumWidth(260);
     ui->pushButton_openGaizi->setMinimumHeight(80);
+    ui->pushButton_openGaizi->setProperty("variant", "primary");
     connect(ui->pushButton_openGaizi, &QPushButton::clicked, this, &QSetLightDlg::pushButton_openGaizieSlot);
     ui->upLayout->addWidget(ui->pushButton_openGaizi);
 
@@ -38,6 +39,7 @@ QSetLightDlg::QSetLightDlg(QMilThd *milDetect, QWidget *parent,
 
     ui->pushButton_GD_openzhaoming->setMinimumWidth(260);
     ui->pushButton_GD_openzhaoming->setMinimumHeight(80);
+    ui->pushButton_GD_openzhaoming->setProperty("variant", "primary");
     connect(ui->pushButton_GD_openzhaoming, &QPushButton::clicked, this, &QSetLightDlg::pushButton_GD_openzhaomingSlot);
     ui->upLayout->addWidget(ui->pushButton_GD_openzhaoming);
     ui->upLayout->addStretch(1);
@@ -87,6 +89,7 @@ QSetLightDlg::QSetLightDlg(QMilThd *milDetect, QWidget *parent,
         Layout_cam->addWidget(open_zhaoming, 1, 0, 1, 2);
         open_zhaoming->setMinimumWidth(120);
         open_zhaoming->setMinimumHeight(40);
+        open_zhaoming->setProperty("variant", "primary");
 
         QPushButton *close_zhaoming = new QPushButton(QStringLiteral("关闭照明"));
         close_zhaoming->setObjectName(QString::number(i, 10));
@@ -129,6 +132,8 @@ QSetLightDlg::QSetLightDlg(QMilThd *milDetect, QWidget *parent,
         QVBoxLayout *buttonLayout = new QVBoxLayout();
         buttonLayout->setContentsMargins(30, 0, 30, 0);
         button->setMinimumSize(120, 40);
+        if (button == ui->pushButton_openAllLights)
+            button->setProperty("variant", "primary");
         buttonLayout->addWidget(button);
         allLightLayout->addLayout(buttonLayout, 2);
     }

@@ -3,6 +3,8 @@
 
 #include <QApplication>
 #include <QCloseEvent>
+#include <QIcon>
+#include "ModernStyle.h"
 #include <QKeyEvent>
 #include <QPainter>
 #include <QApplication>
@@ -18,7 +20,9 @@ TunnelDetection::TunnelDetection(QWidget* parent)
 {
     ui->setupUi(this);
 
-    setWindowTitle(QStringLiteral("隧道图像采集程序V2.0"));
+    setWindowTitle(QStringLiteral("隧道图像采集程序V2.10"));
+    setWindowIcon(QIcon(":/images/app.png"));
+    setStyleSheet(ModernStyle::sheet()); // 现代浅色主题（放在创建控件之前，后面按工具栏高度计算显示区域时才准确）
 
     m_bureau_name = QStringLiteral("路局名称");
     m_strLineName = QStringLiteral("线路名称");
@@ -111,7 +115,7 @@ TunnelDetection::TunnelDetection(QWidget* parent)
         Label_camName[i] = new QLabel;
         Layout_cam->addWidget(label_cn, 0, 0);
         //	Layout_cam->addWidget(Label_camName[i], 0, 1);
-        label_cn->setStyleSheet("font: bold 15px;");
+        label_cn->setObjectName("camTitle");
         label_cn->setAlignment(Qt::AlignCenter);
         label_cn->setMaximumHeight(22);
         Label_camName[i]->setAlignment(Qt::AlignCenter);
@@ -122,14 +126,14 @@ TunnelDetection::TunnelDetection(QWidget* parent)
         label_isConnect[i] = new QLabel(QStringLiteral("未连接"));
         Layout_cam->addWidget(label_isConnect[i], 0, 2);
         label_isConnect[i]->setAlignment(Qt::AlignCenter);
-        label_isConnect[i]->setStyleSheet("font: bold 15px;");
+        label_isConnect[i]->setObjectName("statusChip");
         label_isConnect[i]->setMaximumHeight(22);
 
         // 是否存储
         label_isSave[i] = new QLabel(QStringLiteral("未存储"));
         Layout_cam->addWidget(label_isSave[i], 0, 3);
         label_isSave[i]->setAlignment(Qt::AlignCenter);
-        label_isSave[i]->setStyleSheet("font: bold 15px;");
+        label_isSave[i]->setObjectName("statusChip");
         label_isSave[i]->setMaximumHeight(22);
 
         upLayout->addLayout(Layout_cam);
@@ -146,7 +150,7 @@ TunnelDetection::TunnelDetection(QWidget* parent)
     {
         QString strXH = QString(QStringLiteral("显示区域%1")).arg(i + 1, 0, 10);
         labelShowImg[i] = new QLabel(strXH);
-        labelShowImg[i]->setStyleSheet("border: 1px solid black;");
+        labelShowImg[i]->setObjectName("imgView");
         labelShowImg[i]->setAlignment(Qt::AlignCenter);
 
         // 显示区域尺寸：所有对象类型共用同一套逻辑，保证一定会设置固定宽高
@@ -337,11 +341,6 @@ TunnelDetection::TunnelDetection(QWidget* parent)
     ui->lcdNumber_nmil->setDigitCount(8); // 设置数字位数为6位
     ui->lcdNumber_spe->setDigitCount(8);  // 设置数字位数为6位
 
-    QColor color = QColor(0, 255, 127);
-    QString winColor = color.name();
-
-    ui->lcdNumber_nmil->setStyleSheet("QLCDNumber {background-color:" + winColor + ";color:black;border: 1px solid black;font: bold 28px;}");
-    ui->lcdNumber_spe->setStyleSheet("QLCDNumber {background-color:" + winColor + ";color:black;border: 1px solid black;font: bold 24px;}");
     ui->lcdNumber_nmil->setSegmentStyle(QLCDNumber::Flat); // 设置数字显示风格为扁平风格
     ui->lcdNumber_spe->setSegmentStyle(QLCDNumber::Flat);  // 设置数字显示风格为扁平风格
     ui->lcdNumber_nmil->display(1234.56);                  // 显示数字123456
@@ -415,6 +414,7 @@ TunnelDetection::TunnelDetection(QWidget* parent)
     ui->tableWidget->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     ui->tableWidget->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     ui->tableWidget->verticalHeader()->setVisible(false);
+    ui->tableWidget->verticalHeader()->setDefaultSectionSize(30);
     ui->tableWidget->setSelectionBehavior(QAbstractItemView::SelectRows);
     // 添加表格右键菜单
     ui->tableWidget->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -477,6 +477,7 @@ TunnelDetection::TunnelDetection(QWidget* parent)
         ui->pushButton_GD_openzhaoming->setMinimumWidth(130);
         ui->pushButton_GD_openzhaoming->setMaximumWidth(200);
         ui->pushButton_GD_openzhaoming->setMinimumHeight(56);
+        ui->pushButton_GD_openzhaoming->setProperty("variant", "primary");
         ui->pushButton_GD_openzhaoming->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         connect(ui->pushButton_GD_openzhaoming, &QPushButton::clicked, this, &TunnelDetection::pushButton_GD_openzhaomingSlot);
         gdLayout->addStretch(1);
@@ -1188,6 +1189,13 @@ void TunnelDetection::createToolbars()
     //	systemToolBar->addAction(disConnectAction);
     systemToolBar->addAction(startAcqAction);
     systemToolBar->addAction(stopAcqAction);
+
+    // 工具栏：图标下方显示文字
+    for (QToolBar *tb : {loadToolBar, moduleToolBar, systemToolBar})
+    {
+        tb->setIconSize(QSize(48, 48));
+        tb->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+    }
 }
 void TunnelDetection::createStatusBar()
 {

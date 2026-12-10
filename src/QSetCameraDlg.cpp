@@ -65,6 +65,7 @@ QSetCameraDlg::QSetCameraDlg(QWidget *parent)
 		Layout_cam->addWidget(pb_setus, 3, 2, 1, 1);
 		pb_setus->setMinimumWidth(120);
 		pb_setus->setMinimumHeight(40);
+		pb_setus->setProperty("variant", "primary");
 
 		QLabel *label_gain = new QLabel(QStringLiteral("增益："));
 		LineEdit_gain[i] = new QLineEdit;
@@ -78,6 +79,7 @@ QSetCameraDlg::QSetCameraDlg(QWidget *parent)
 		Layout_cam->addWidget(pb_setgain, 4, 2, 1, 1);
 		pb_setgain->setMinimumWidth(120);
 		pb_setgain->setMinimumHeight(40);
+		pb_setgain->setProperty("variant", "primary");
 
 		QLabel *label_Frequency = new QLabel(QStringLiteral("行频："));
 		LineEdit_Frequency[i] = new QLineEdit;
@@ -110,6 +112,7 @@ QSetCameraDlg::QSetCameraDlg(QWidget *parent)
 		Layout_cam->addWidget(pb_setfreg, 8, 2, 1, 1);
 		pb_setfreg->setMinimumWidth(120);
 		pb_setfreg->setMinimumHeight(40);
+		pb_setfreg->setProperty("variant", "primary");
 
 
 		ui->horizontalLayout->addLayout(Layout_cam);
