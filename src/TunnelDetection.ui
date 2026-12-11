@@ -196,7 +196,7 @@
      <string>Mileage</string>
     </property>
    </widget>
-   <widget class="QLCDNumber" name="lcdNumber_nmil">
+   <widget class="QLabel" name="lcdNumber_nmil">
     <property name="geometry">
      <rect>
       <x>0</x>
@@ -232,7 +232,7 @@
      <string>Speed</string>
     </property>
    </widget>
-   <widget class="QLCDNumber" name="lcdNumber_spe">
+   <widget class="QLabel" name="lcdNumber_spe">
     <property name="geometry">
      <rect>
       <x>0</x>
