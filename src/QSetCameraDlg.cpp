@@ -1,4 +1,4 @@
-﻿#include "QSetCameraDlg.h"
+#include "QSetCameraDlg.h"
 #include "ui_QSetCameraDlg.h"
 #include <QCoreApplication>
 #include <QSaveFile>
@@ -391,9 +391,8 @@ void QSetCameraDlg::set_camera_gain(int icam, int ivalue)
 				return;
 			}
 
-			const int storedValue = qRound(actualValue);
-			g_cameraInfor[icam].Gain = storedValue;
-			if (!saveManualCameraValue(icam, "Gain", QString::number(storedValue)))
+			g_cameraInfor[icam].Gain = actualValue;
+			if (!saveManualCameraValue(icam, "Gain", QString::number(actualValue, 'f', 2)))
 			{
 				QMessageBox::warning(this, QStringLiteral("保存失败"),
 					QStringLiteral("增益已写入相机，但未能保存到 Config.xml。"));

@@ -908,6 +908,8 @@ void TunnelDetection::DefaultIniFile()
     writeToXmlElement(ProInforElement, "chukouThreshold", QString::number(g_program_setInfor.chukouThreshold, 10).toStdString().c_str());
     writeToXmlElement(ProInforElement, "AutoExposureEnterM", QString::number(g_program_setInfor.AutoExposureEnterM, 10).toStdString().c_str());
     writeToXmlElement(ProInforElement, "AutoExposureExitM", QString::number(g_program_setInfor.AutoExposureExitM, 10).toStdString().c_str());
+    writeToXmlElement(ProInforElement, "ChannelSizeRatioLowPercent", QString::number(g_program_setInfor.ChannelSizeRatioLowPercent, 'f', 2).toStdString().c_str());
+    writeToXmlElement(ProInforElement, "ChannelSizeRatioHighPercent", QString::number(g_program_setInfor.ChannelSizeRatioHighPercent, 'f', 2).toStdString().c_str());
     writeToXmlElement(ProInforElement, "GYKPosValue", QString::number(g_program_setInfor.GYKPosValue, 10).toStdString().c_str());
     writeToXmlElement(ProInforElement, "GYK0_or_COR1", QString::number(g_program_setInfor.GYK0_or_COR1, 10).toStdString().c_str());
     writeToXmlElement(ProInforElement, "DebugTimmerSwitch", QString::number(g_program_setInfor.DebugTimmerSwitch, 10).toStdString().c_str());
@@ -968,7 +970,7 @@ void TunnelDetection::DefaultIniFile()
         writeToXmlElement(Camera_ITEM, "IsFlip", QString::number(g_cameraInfor[i].IsFlip, 10).toStdString().c_str());
         writeToXmlElement(Camera_ITEM, "FlipMode", QString::number(g_cameraInfor[i].FlipMode, 10).toStdString().c_str());
         writeToXmlElement(Camera_ITEM, "SaveTransform", QString::number(g_cameraInfor[i].SaveTransform, 10).toStdString().c_str());
-        writeToXmlElement(Camera_ITEM, "Gain", QString::number(g_cameraInfor[i].Gain, 10).toStdString().c_str());
+        writeToXmlElement(Camera_ITEM, "Gain", QString::number(g_cameraInfor[i].Gain, 'f', 2).toStdString().c_str());
         writeToXmlElement(Camera_ITEM, "isSingle", QString::number(g_cameraInfor[i].isSingle, 10).toStdString().c_str());
         writeToXmlElement(Camera_ITEM, "isDouble", QString::number(g_cameraInfor[i].isDouble, 10).toStdString().c_str());
         writeToXmlElement(Camera_ITEM, "isColorCamera", QString::number(g_cameraInfor[i].isColorCamera, 10).toStdString().c_str());
@@ -1042,6 +1044,10 @@ bool TunnelDetection::LoadIniFile()
         g_program_setInfor.AutoExposureEnterM = QString(genElement->FirstChildElement("AutoExposureEnterM")->FirstChild()->Value()).toInt();
     if ((genElement->FirstChildElement("AutoExposureExitM") != NULL) && (genElement->FirstChildElement("AutoExposureExitM")->FirstChild() != NULL))
         g_program_setInfor.AutoExposureExitM = QString(genElement->FirstChildElement("AutoExposureExitM")->FirstChild()->Value()).toInt();
+    if ((genElement->FirstChildElement("ChannelSizeRatioLowPercent") != NULL) && (genElement->FirstChildElement("ChannelSizeRatioLowPercent")->FirstChild() != NULL))
+        g_program_setInfor.ChannelSizeRatioLowPercent = QString(genElement->FirstChildElement("ChannelSizeRatioLowPercent")->FirstChild()->Value()).toDouble();
+    if ((genElement->FirstChildElement("ChannelSizeRatioHighPercent") != NULL) && (genElement->FirstChildElement("ChannelSizeRatioHighPercent")->FirstChild() != NULL))
+        g_program_setInfor.ChannelSizeRatioHighPercent = QString(genElement->FirstChildElement("ChannelSizeRatioHighPercent")->FirstChild()->Value()).toDouble();
     if ((genElement->FirstChildElement("GYKPosValue") != NULL) && (genElement->FirstChildElement("GYKPosValue")->FirstChild() != NULL))
         g_program_setInfor.GYKPosValue = QString(genElement->FirstChildElement("GYKPosValue")->FirstChild()->Value()).toInt();
     if ((genElement->FirstChildElement("GYK0_or_COR1") != NULL) && (genElement->FirstChildElement("GYK0_or_COR1")->FirstChild() != NULL))
@@ -1144,7 +1150,7 @@ bool TunnelDetection::LoadIniFile()
             if ((preprocess_ITEM->FirstChildElement("SaveTransform") != NULL) && (preprocess_ITEM->FirstChildElement("SaveTransform")->FirstChild() != NULL))
                 g_cameraInfor[i].SaveTransform = QString(preprocess_ITEM->FirstChildElement("SaveTransform")->FirstChild()->Value()).toInt();
             if ((preprocess_ITEM->FirstChildElement("Gain") != NULL) && (preprocess_ITEM->FirstChildElement("Gain")->FirstChild() != NULL))
-                g_cameraInfor[i].Gain = QString(preprocess_ITEM->FirstChildElement("Gain")->FirstChild()->Value()).toInt();
+                g_cameraInfor[i].Gain = QString(preprocess_ITEM->FirstChildElement("Gain")->FirstChild()->Value()).toDouble();
             if ((preprocess_ITEM->FirstChildElement("isSingle") != NULL) && (preprocess_ITEM->FirstChildElement("isSingle")->FirstChild() != NULL))
                 g_cameraInfor[i].isSingle = QString(preprocess_ITEM->FirstChildElement("isSingle")->FirstChild()->Value()).toInt();
             if ((preprocess_ITEM->FirstChildElement("isDouble") != NULL) && (preprocess_ITEM->FirstChildElement("isDouble")->FirstChild() != NULL))
@@ -3048,8 +3054,11 @@ bool TunnelDetection::writeCsv()
 // 只有 1 个有效通道时无法做通道间对比，如实注明；没有工作通道则注明未质检。
 QString TunnelDetection::buildChannelSizeRemark()
 {
-    const double kRatioLow = 0.80;    // 小于参考值的 80% 视为偏小
-    const double kRatioHigh = 1.20;   // 大于参考值的 120% 视为偏大
+    // 文件数据量质检独立使用此阈值，与相机曝光参数无关；默认上下浮动 5%。
+    const double lowPercent = std::clamp(g_program_setInfor.ChannelSizeRatioLowPercent, 0.0, 100.0);
+    const double highPercent = std::clamp(g_program_setInfor.ChannelSizeRatioHighPercent, 0.0, 100.0);
+    const double kRatioLow = 1.0 - lowPercent / 100.0;
+    const double kRatioHigh = 1.0 + highPercent / 100.0;
     const double kMinPacketDiff = 3;  // 且差距至少这么多包才报
     const double kGB = 1024.0 * 1024.0 * 1024.0;
     // 数据量显示：>=1GB 用 GB，否则用 MB（短隧道数据量小，避免显示成 0.1GB 看不出差别）
@@ -3885,6 +3894,7 @@ void TunnelDetection::updateAutoExposureContext()
     TunnelExposureContext context;
     context.session = m_exposureSession;
     context.cameraMask = m_exposureCameraMask;
+    context.sessionActive = m_exposureSessionActive;
     if (g_program_setInfor.ObjectType != QStringLiteral("隧道"))
     {
         // 无砟轨道等连续采集任务沿用原有自动亮度行为。
@@ -3905,7 +3915,7 @@ void TunnelDetection::updateAutoExposureContext()
                 // 自动曝光只在“洞内有效区间”调整：入口后 AutoExposureEnterM 米开始，出口前 AutoExposureExitM 米停止。
                 // 收缩区间之外（洞外、洞口附近、存储提前量/延后量覆盖的洞外段）为 Hold 阶段，不调整曝光，
                 // 避免GYK里程偏前时在洞外全黑画面里把曝光一路拉高，导致刚进洞2-3秒过曝。
-                // 进入/离开有效区间时，QShowThd 会预置“洞内记忆曝光”（首次为Config基准）。
+                // 切换有效区间时只改变自动调节门控，不回写旧曝光/增益。
                 const double enterKm = std::max(0, g_program_setInfor.AutoExposureEnterM) / 1000.0;
                 const double exitKm = std::max(0, g_program_setInfor.AutoExposureExitM) / 1000.0;
                 double lo = tunnel.tunnel_startMil; // 小里程端
@@ -3915,9 +3925,9 @@ void TunnelDetection::updateAutoExposureContext()
                 if (hi > lo)
                 {
                     // 把隧道区间向内收缩后交给原有判断；区间外的阶段沿用原逻辑（不调整曝光）
-                    context.phase = tunnelExposurePhase(mileage, lo, hi, increasing);
+                    context.phase = tunnelExposurePhase(mileage, lo, hi, increasing, 0.0);
                 }
-                // 否则：隧道太短（不足入口+出口偏移之和），整条隧道不自动调整（Hold），使用会话开始时预置的曝光
+                // 否则：隧道太短（不足入口+出口偏移之和），整条隧道不自动调整（Hold），保持当前曝光/增益
             }
         }
         else

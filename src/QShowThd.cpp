@@ -1,5 +1,10 @@
 //#include "stdafx.h"
 #include "QShowThd.h"
+#include <QCoreApplication>
+#include <QSaveFile>
+#include <QIODevice>
+#include <QByteArray>
+#include <vector>
 
 QShowThd::QShowThd(QObject *parent)
 	: QObject(parent)
@@ -11,8 +16,6 @@ QShowThd::QShowThd(QObject *parent)
 		pDataBufferSize[i] = 0;
 		m_currentExposure[i] = 0.0;
 		m_currentGain[i] = 0.0;
-		m_manualExposureBeforeAuto[i] = 0.0;
-		m_manualGainBeforeAuto[i] = 0.0;
 		m_autoMin[i] = 75.0;
 		m_autoMax[i] = 175.0;
 		m_aeCounter[i] = 0;
@@ -21,7 +24,6 @@ QShowThd::QShowThd(QObject *parent)
 		m_aeHoldLogCounter[i] = 0;
 		m_autoReady[i] = false;
 		m_autoOverrideActive[i] = false;
-		m_manualStateSaved[i] = false;
 	}
 }
 
@@ -36,10 +38,6 @@ void QShowThd::setCamera(ICamera *pDel[], CAMERAINFORSTRUCT camInfor[])
 	for (int i = 0; i < g_program_setInfor.CameraNumber; i++)
 	{
 		m_cam[i] = pDel[i];
-		if (m_camInfor[i].Name != camInfor[i].Name ||
-			m_camInfor[i].ImageWidth != camInfor[i].ImageWidth ||
-			m_camInfor[i].PictureHeight != camInfor[i].PictureHeight)
-			m_tunnelExposure[i] = TunnelExposureMemory{};
 		m_camInfor[i] = camInfor[i];
 		m_autoMin[i] = std::clamp(m_camInfor[i].AutoBrightnessMin, 1.0, 253.0);
 		m_autoMax[i] = std::clamp(m_camInfor[i].AutoBrightnessMax,
@@ -101,8 +99,7 @@ void QShowThd::sub_genOrgJpgFun()
 		std::lock_guard<std::mutex> lockGuard(my_lock_org);
 		std::this_thread::sleep_for(std::chrono::milliseconds(g_program_setInfor.ShowThdTime));
 
-		// 模式边沿不依赖图像队列。即使相机暂时没有新帧，取消自动后也会立即
-		// 恢复进入自动前的手动曝光/增益以及相机内部AE/AG状态。
+		// 模式边沿不依赖图像队列；关闭软件自动亮度时保留最后一次有效曝光/增益。
 		const bool autoEnabled = g_autoBrightnessEnabled.load();
 		if (autoEnabled && !m_prevAutoEnabled)
 			enterAutoBrightnessMode();
@@ -183,12 +180,10 @@ void QShowThd::enterAutoBrightnessMode()
 	{
 		m_autoReady[i] = false;
 		m_autoOverrideActive[i] = false;
-		m_manualStateSaved[i] = false;
 		m_aeCounter[i] = 0;
 		m_aeFailureCount[i] = 0;
 		m_aeHoldLogCounter[i] = 0;
 		m_aec[i].reset();
-		m_tunnelExposure[i].resetCandidate();
 		if (m_cam[i] == nullptr)
 			continue;
 
@@ -204,7 +199,10 @@ void QShowThd::enterAutoBrightnessMode()
 		const bool exposureOk = m_cam[i]->GetExpTime(exposure);
 		const bool gainOk = m_cam[i]->GetCamGain(gain);
 		if (!exposureOk || !gainOk || exposure <= 0.0 ||
-			!std::isfinite(exposure) || !std::isfinite(gain))
+			!std::isfinite(exposure) || !std::isfinite(gain) ||
+			m_camInfor[i].ExposureTimeMin <= 0 ||
+			m_camInfor[i].ExposureTimeMax < m_camInfor[i].ExposureTimeMin ||
+			m_camInfor[i].GainMax < m_camInfor[i].GainMin)
 		{
 			qWarning() << m_camInfor[i].Name
 				<< QStringLiteral("自动亮度启动失败：无法读取有效曝光/增益");
@@ -213,11 +211,35 @@ void QShowThd::enterAutoBrightnessMode()
 			continue;
 		}
 
+		const double boundedExposure = std::clamp(exposure,
+			static_cast<double>(m_camInfor[i].ExposureTimeMin), static_cast<double>(m_camInfor[i].ExposureTimeMax));
+		const double boundedGain = std::clamp(gain,
+			static_cast<double>(m_camInfor[i].GainMin), static_cast<double>(m_camInfor[i].GainMax));
+		if ((std::abs(boundedExposure - exposure) > 0.0001 && !m_cam[i]->SetExpTime(boundedExposure)) ||
+			(std::abs(boundedGain - gain) > 0.0001 && !m_cam[i]->SetCamGain(boundedGain)))
+		{
+			qWarning() << m_camInfor[i].Name << QStringLiteral("自动亮度启动失败：初始曝光/增益超限且无法校正");
+			m_cam[i]->EndSoftwareAutoBrightness();
+			m_autoOverrideActive[i] = false;
+			continue;
+		}
+		if (!m_cam[i]->GetExpTime(exposure) || !m_cam[i]->GetCamGain(gain) ||
+			exposure < m_camInfor[i].ExposureTimeMin || exposure > m_camInfor[i].ExposureTimeMax ||
+			gain < m_camInfor[i].GainMin || gain > m_camInfor[i].GainMax)
+		{
+			qWarning() << m_camInfor[i].Name << QStringLiteral("自动亮度启动失败：校正后参数回读超限");
+			m_cam[i]->EndSoftwareAutoBrightness();
+			m_autoOverrideActive[i] = false;
+			continue;
+		}
+
 		m_currentExposure[i] = exposure;
 		m_currentGain[i] = gain;
-		m_manualExposureBeforeAuto[i] = exposure;
-		m_manualGainBeforeAuto[i] = gain;
-		m_manualStateSaved[i] = true;
+		// 以相机实际回读值作为本次自动调节的起点，并同步运行时配置。
+		m_camInfor[i].ExposureTime = exposure;
+		m_camInfor[i].Gain = gain;
+		g_cameraInfor[i].ExposureTime = exposure;
+		g_cameraInfor[i].Gain = gain;
 		m_autoReady[i] = true;
 		qInfo() << m_camInfor[i].Name << QStringLiteral("自动亮度已启动")
 			<< QStringLiteral("允许范围") << m_autoMin[i] << "~" << m_autoMax[i]
@@ -233,40 +255,22 @@ void QShowThd::leaveAutoBrightnessMode()
 		if (m_cam[i] == nullptr)
 			continue;
 
-		// 先恢复进入自动前的手动值，再恢复相机内部AE/AG模式，保证切回手动后
-		// 与开启自动之前一致。失败仅记录，不修改Config中的手动参数。
-		if (m_manualStateSaved[i])
-		{
-			const bool exposureOk = m_cam[i]->SetExpTime(m_manualExposureBeforeAuto[i]);
-			const bool gainOk = m_cam[i]->SetCamGain(m_manualGainBeforeAuto[i]);
-			if (!exposureOk || !gainOk)
-				qWarning() << m_camInfor[i].Name << QStringLiteral("退出自动亮度时恢复手动参数失败");
-		}
+		// 自动模式期间的有效参数已经同步到运行时配置；退出时不恢复过期的进入前数值。
 		if (m_autoOverrideActive[i])
 			m_cam[i]->EndSoftwareAutoBrightness();
 
 		m_autoReady[i] = false;
 		m_autoOverrideActive[i] = false;
-		m_manualStateSaved[i] = false;
 		m_aec[i].reset();
-		m_tunnelExposure[i].resetCandidate();
 	}
 	m_prevAutoEnabled = false;
-	qInfo() << QStringLiteral("自动亮度已关闭，已恢复进入自动前的手动参数");
+	qInfo() << QStringLiteral("自动亮度已关闭，保留最后一次有效曝光/增益");
 }
 
 void QShowThd::disableAutoBrightness(int i, const QString& reason)
 {
 	m_autoReady[i] = false;
-	m_tunnelExposure[i].resetCandidate();
-	if (m_manualStateSaved[i])
-	{
-		const bool exposureOk = m_cam[i]->SetExpTime(m_manualExposureBeforeAuto[i]);
-		const bool gainOk = m_cam[i]->SetCamGain(m_manualGainBeforeAuto[i]);
-		if (!exposureOk || !gainOk)
-			qWarning() << m_camInfor[i].Name << QStringLiteral("停用自动亮度时恢复手动参数失败");
-		m_manualStateSaved[i] = false;
-	}
+	// 不回退到进入自动前的旧参数；保留相机当前可用状态。
 	if (m_autoOverrideActive[i])
 	{
 		m_cam[i]->EndSoftwareAutoBrightness();
@@ -275,42 +279,97 @@ void QShowThd::disableAutoBrightness(int i, const QString& reason)
 	qCritical() << m_camInfor[i].Name << QStringLiteral("自动亮度已停用：") << reason;
 }
 
-bool QShowThd::applyTunnelExposure(int i)
+bool QShowThd::saveAutoExposureConfig(unsigned cameraMask)
 {
-	const auto& info = m_camInfor[i];
-	if (info.ExposureTimeMin <= 0 || info.ExposureTimeMax < info.ExposureTimeMin ||
-		info.GainMax < info.GainMin)
-		return false;
-	const double exposure = std::clamp(m_tunnelExposure[i].exposure(m_manualExposureBeforeAuto[i]),
-		static_cast<double>(info.ExposureTimeMin), static_cast<double>(info.ExposureTimeMax));
-	const double gain = std::clamp(m_tunnelExposure[i].gain(m_manualGainBeforeAuto[i]),
-		static_cast<double>(info.GainMin), static_cast<double>(info.GainMax));
-	// 降增益优先，避免从较亮的出口状态切回时产生额外过曝。
-	bool setOk = true;
-	if (gain < m_currentGain[i])
+	if (cameraMask == 0)
+		return true;
+
+	const QString configPath = QCoreApplication::applicationDirPath() + QStringLiteral("/Config.xml");
+	TiXmlDocument document(configPath.toLocal8Bit().constData());
+	if (!document.LoadFile())
 	{
-		setOk = m_cam[i]->SetCamGain(gain);
-		setOk = m_cam[i]->SetExpTime(exposure) && setOk;
-	}
-	else
-	{
-		setOk = m_cam[i]->SetExpTime(exposure);
-		setOk = m_cam[i]->SetCamGain(gain) && setOk;
-	}
-	double actualExposure = 0.0, actualGain = 0.0;
-	const bool exposureRead = m_cam[i]->GetExpTime(actualExposure);
-	const bool gainRead = m_cam[i]->GetCamGain(actualGain);
-	if (!setOk || !exposureRead || !gainRead || !std::isfinite(actualExposure) ||
-		!std::isfinite(actualGain) || actualExposure < info.ExposureTimeMin ||
-		actualExposure > info.ExposureTimeMax || actualGain < info.GainMin || actualGain > info.GainMax ||
-		std::abs(actualExposure - exposure) > std::max(0.0001, exposure * 0.01) ||
-		std::abs(actualGain - gain) > 0.05)
+		qWarning() << QStringLiteral("自动曝光出隧道：无法读取 Config.xml，未保存本次曝光参数") << configPath;
 		return false;
-	m_currentExposure[i] = actualExposure;
-	m_currentGain[i] = actualGain;
-	qInfo() << info.Name << (m_tunnelExposure[i].hasValue()
-		? QStringLiteral("应用洞内记忆参数") : QStringLiteral("应用首次洞内基准参数"))
-		<< QStringLiteral("曝光") << actualExposure << QStringLiteral("增益") << actualGain;
+	}
+
+	TiXmlElement* root = document.RootElement();
+	TiXmlElement* cameraData = root ? root->FirstChildElement("camera_data") : nullptr;
+	if (!cameraData)
+		return false;
+
+	struct PendingCameraValue
+	{
+		TiXmlElement* camera;
+		int index;
+	};
+	std::vector<PendingCameraValue> pending;
+	for (int i = 0; i < g_program_setInfor.CameraNumber && i < MAXCAMNUM && i < 32; ++i)
+	{
+		if ((cameraMask & (1u << i)) == 0)
+			continue;
+		const QString cameraName = m_camInfor[i].Name.trimmed();
+		if (cameraName.isEmpty() || !std::isfinite(m_currentExposure[i]) ||
+			!std::isfinite(m_currentGain[i]) ||
+			m_currentExposure[i] < m_camInfor[i].ExposureTimeMin ||
+			m_currentExposure[i] > m_camInfor[i].ExposureTimeMax ||
+			m_currentGain[i] < m_camInfor[i].GainMin ||
+			m_currentGain[i] > m_camInfor[i].GainMax)
+		{
+			qWarning() << m_camInfor[i].Name << QStringLiteral("出隧道保存时没有有效回读值，跳过该相机");
+			continue;
+		}
+
+		TiXmlElement* matched = nullptr;
+		for (TiXmlElement* node = cameraData->FirstChildElement(); node; node = node->NextSiblingElement())
+		{
+			TiXmlElement* name = node->FirstChildElement("Name");
+			if (!name || !name->GetText())
+				continue;
+			if (QString::fromUtf8(name->GetText()).trimmed() != cameraName)
+				continue;
+			if (matched != nullptr)
+				return false; // 相机名称重复时拒绝写入，避免写错通道。
+			matched = node;
+		}
+		if (!matched)
+			return false;
+		pending.push_back({ matched, i });
+	}
+	if (pending.empty())
+		return true;
+
+	for (const PendingCameraValue& item : pending)
+	{
+		const int i = item.index;
+		auto writeValue = [item](const char* tag, const QString& value) {
+			TiXmlElement* element = item.camera->FirstChildElement(tag);
+			if (!element)
+			{
+				element = new TiXmlElement(tag);
+				item.camera->LinkEndChild(element);
+			}
+			element->Clear();
+			const QByteArray utf8 = value.toUtf8();
+			element->LinkEndChild(new TiXmlText(utf8.constData()));
+		};
+		writeValue("ExposureTime", QString::number(m_currentExposure[i], 'f', 2));
+		writeValue("Gain", QString::number(m_currentGain[i], 'f', 2));
+	}
+
+	TiXmlPrinter printer;
+	document.Accept(&printer);
+	QSaveFile output(configPath);
+	if (!output.open(QIODevice::WriteOnly))
+		return false;
+	if (output.write(printer.CStr(), static_cast<qint64>(printer.Size())) != static_cast<qint64>(printer.Size()))
+	{
+		output.cancelWriting();
+		return false;
+	}
+	if (!output.commit())
+		return false;
+
+	qInfo() << QStringLiteral("自动曝光出隧道：已将本次有效曝光/增益一次性写入 Config.xml，通道掩码") << cameraMask;
 	return true;
 }
 
@@ -323,12 +382,25 @@ void QShowThd::syncAutoExposureContext()
 	}
 	if (m_exposureContextInitialized && context.phase == m_activeExposureContext.phase &&
 		context.cameraMask == m_activeExposureContext.cameraMask &&
-		context.session == m_activeExposureContext.session)
+		context.session == m_activeExposureContext.session &&
+		context.sessionActive == m_activeExposureContext.sessionActive)
 		return;
+
+	// 同一隧道会话从洞内有效调节区间进入洞外 Hold 时，只保存一次本次最终值。
+	// 新会话初始化、洞内入口切换、相机掩码变化均不触发出洞保存。
+	const bool tunnelExit = m_exposureContextInitialized &&
+		context.session == m_activeExposureContext.session &&
+		context.sessionActive && m_activeExposureContext.sessionActive &&
+		context.phase == TunnelExposurePhase::Hold &&
+		(m_activeExposureContext.phase == TunnelExposurePhase::Learn ||
+		 m_activeExposureContext.phase == TunnelExposurePhase::Adjust);
+	if (tunnelExit && !saveAutoExposureConfig(m_activeExposureContext.cameraMask))
+		qWarning() << QStringLiteral("自动曝光出隧道：Config.xml 保存失败，本次不会在同一出隧道事件中重复写入");
+
 	for (int i = 0; i < g_program_setInfor.CameraNumber; ++i)
 	{
-		m_tunnelExposure[i].resetCandidate();
-		if (!m_autoReady[i]) continue;
+		if (!m_autoReady[i])
+			continue;
 		const bool adjusts = context.adjusts(i);
 		const bool wasAdjusting = m_exposureContextInitialized && m_activeExposureContext.adjusts(i);
 		const bool newSession = !m_exposureContextInitialized ||
@@ -340,18 +412,14 @@ void QShowThd::syncAutoExposureContext()
 			m_aec[i].reset();
 			m_aeCounter[i] = 0;
 			m_aeWarmupPackets[i] = adjusts && context.phase != TunnelExposurePhase::Continuous ? 2 : 0;
-			if (context.phase != TunnelExposurePhase::Continuous && !applyTunnelExposure(i))
-			{
-				disableAutoBrightness(i, QStringLiteral("洞内预置曝光/增益下发或回读失败，请检查参数上下限"));
-				continue;
-			}
+			// 不再预置旧值：相机始终保持最新的有效曝光与增益。
 		}
 	}
 	m_activeExposureContext = context;
 	m_exposureContextInitialized = true;
 	const char* phaseName = context.phase == TunnelExposurePhase::Hold ? "洞外保持" :
-		context.phase == TunnelExposurePhase::Adjust ? "洞口调节（不更新记忆）" :
-		context.phase == TunnelExposurePhase::Learn ? "洞内调节并学习" : "连续自动亮度";
+		context.phase == TunnelExposurePhase::Adjust ? "洞口调节" :
+		context.phase == TunnelExposurePhase::Learn ? "洞内自动调节" : "连续自动亮度";
 	qInfo() << QStringLiteral("自动亮度阶段") << QString::fromUtf8(phaseName)
 		<< QStringLiteral("会话") << context.session << QStringLiteral("通道掩码") << context.cameraMask;
 }
@@ -364,7 +432,7 @@ void QShowThd::updateAutoBrightness()
 			continue;
 		if (!m_activeExposureContext.adjusts(i))
 			continue;
-		// 显示队列最多两包；入洞/重新预置后先让旧图和跨边界拼图通过显示与存储，
+		// 显示队列最多两包；入洞/调节区间切换后先让旧图和跨边界拼图通过显示与存储，
 		// 不用它们测光，防止刚入洞又被排队的洞外暗画面推高曝光。
 		if (m_aeWarmupPackets[i] > 0)
 		{
@@ -383,7 +451,6 @@ void QShowThd::updateAutoBrightness()
 			m_camInfor[i].GainMin, m_camInfor[i].GainMax);
 		if (!adjustment.valid)
 		{
-			m_tunnelExposure[i].resetCandidate();
 			qWarning() << m_camInfor[i].Name << QStringLiteral("自动亮度跳过：亮度或参数无效");
 			continue;
 		}
@@ -413,20 +480,18 @@ void QShowThd::updateAutoBrightness()
 			std::isfinite(actualGain) && actualExposure >= m_camInfor[i].ExposureTimeMin &&
 			actualExposure <= m_camInfor[i].ExposureTimeMax && actualGain >= m_camInfor[i].GainMin &&
 			actualGain <= m_camInfor[i].GainMax;
-		const bool stable = m_activeExposureContext.phase == TunnelExposurePhase::Learn &&
-			setOk && readOk && !adjustment.changed &&
-			adjustment.brightness >= m_autoMin[i] && adjustment.brightness <= m_autoMax[i] &&
-			std::abs(actualExposure - m_currentExposure[i]) <= std::max(0.0001, m_currentExposure[i] * 0.01) &&
-			std::abs(actualGain - m_currentGain[i]) <= 0.05;
-		if (m_tunnelExposure[i].observe(stable, actualExposure, actualGain))
-			qInfo() << m_camInfor[i].Name << QStringLiteral("洞内稳定参数已记忆")
-				<< QStringLiteral("曝光") << actualExposure << QStringLiteral("增益") << actualGain;
-		if (setOk && readOk)
+		if (readOk)
 		{
+			// 以相机回读的实际值作为唯一运行状态，避免部分下发成功后软件状态落后。
 			m_currentExposure[i] = actualExposure;
 			m_currentGain[i] = actualGain;
-			m_aeFailureCount[i] = 0;
+			m_camInfor[i].ExposureTime = actualExposure;
+			m_camInfor[i].Gain = actualGain;
+			g_cameraInfor[i].ExposureTime = actualExposure;
+			g_cameraInfor[i].Gain = actualGain;
 		}
+		if (setOk && readOk)
+			m_aeFailureCount[i] = 0;
 		else if (++m_aeFailureCount[i] >= 3)
 		{
 			disableAutoBrightness(i, QStringLiteral("连续3次下发或回读失败；其它相机继续工作"));

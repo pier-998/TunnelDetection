@@ -85,6 +85,8 @@ typedef struct program_set_struct
     QString ZarrMachineId;  // 转正规则机器编号：A/B；raw 模式可为空
     int AutoExposureEnterM; // 自动曝光：进入隧道口后多少米才开始调整曝光（默认30）
     int AutoExposureExitM;  // 自动曝光：出隧道口前多少米停止调整曝光（默认30）
+    double ChannelSizeRatioLowPercent;  // 存储文件通道数据量偏小阈值百分比（默认5%）
+    double ChannelSizeRatioHighPercent; // 存储文件通道数据量偏大阈值百分比（默认5%）
     program_set_struct()
     {
         ZhuCong = 0;
@@ -114,6 +116,8 @@ typedef struct program_set_struct
         ZarrNormalize = 0;
         AutoExposureEnterM = 30;
         AutoExposureExitM = 30;
+        ChannelSizeRatioLowPercent = 5.0;
+        ChannelSizeRatioHighPercent = 5.0;
         ZarrMachineId = "";
     }
 } program_set_struct, *pprogram_set_struct;
@@ -134,7 +138,7 @@ typedef struct CAMERAINFORSTRUCT
     int IsFlip;
     int FlipMode;
     int SaveTransform;   // 旧 Zarr 原型遗留值；ZarrNormalize=0 时不应用，避免改变原始方向
-    int Gain;
+    double Gain; // 自动曝光可能产生小数增益，配置中保留两位小数
     int isSingle;      // 标识相机是否用于检测单线隧道
     int isDouble;      // 标识相机是否用于检测双线隧道
     int isColorCamera; // 是否是彩色相机，1是彩色，0是黑白
@@ -173,7 +177,12 @@ typedef struct CAMERAINFORSTRUCT
         // 		memset(cCamIndexName, 0, RouteInfoSize);
         // 		memset(cCameraName, 0, RouteInfoSize);
         ExposureMode = 1;   // 曝光模式
-        ExposureTime = 100; // 曝光时间
+        ExposureTime = 25;  // 曝光时间，默认值必须处于默认上下限内
+        Gain = 1;            // 增益默认值必须处于默认上下限内
+        ExposureTimeMin = 5;
+        ExposureTimeMax = 30;
+        GainMin = 1;
+        GainMax = 3;
         PictureHeight = 0;  // 图片高度
         ImageHeight = 0;    // 图像高度
         ImageWidth = 0;     // 图像宽度
