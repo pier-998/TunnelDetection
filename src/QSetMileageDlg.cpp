@@ -1,5 +1,10 @@
 #include "QSetMileageDlg.h"
 #include "ui_QSetMileageDlg.h"
+#include "ModernWidgets.h"
+#include <QButtonGroup>
+#include <QTimer>
+#include <QLineEdit>
+#include <QGridLayout>
 
 QSetMileageDlg::QSetMileageDlg(QMilThd *milDetect, QWidget *parent)
     : QDialog(parent), ui(new Ui::QSetMileageDlg)
@@ -14,60 +19,130 @@ QSetMileageDlg::QSetMileageDlg(QMilThd *milDetect, QWidget *parent)
     flags |= Qt::WindowCloseButtonHint;
     setWindowFlags(flags);
 
-    ui->lineEdit_smil->setMinimumWidth(120);
-    ui->lineEdit_smil->setMinimumHeight(40);
-    ui->lineEdit_emil->setMinimumWidth(120);
-    ui->lineEdit_emil->setMinimumHeight(40);
-
-    ui->lineEdit_smil->setStyleSheet("font: bold 24px;");
-    ui->lineEdit_emil->setStyleSheet("font: bold 24px;");
-
-    ui->label_smil->setStyleSheet("font: bold 24px;");
-    ui->label_emil->setStyleSheet("font: bold 24px;");
-    ui->label_smil_unit->setStyleSheet("font: bold 24px;");
-    ui->label_mil_emil_unit->setStyleSheet("font: bold 24px;");
+    setStyleSheet(ModernStyle::sheet() + QStringLiteral(R"QSS(
+        QFrame#mileageReadout { background: #EAF1F7; border: none; border-radius: 8px; }
+        QLabel[mileageValue="true"] { font-size: 26px; font-weight: bold; color: #0F172A; background: transparent; }
+    )QSS"));
+    buildMileageLayout();
 
     connect(ui->pushButton_set, &QPushButton::clicked, this, &QSetMileageDlg::on_pushButton_set);
-    ui->pushButton_set->setProperty("variant", "primary");
     connect(ui->pushButton_QingLing, &QPushButton::clicked, this, &QSetMileageDlg::on_pushButton_QingLing);
     ui->pushButton_QingLing->hide();
-
     m_pButtonGroup = new QButtonGroup(this);
-    m_pButtonGroup->setExclusive(true); // 设置互斥
-    m_pButtonGroup->addButton(ui->radioButton_gyk);
-    m_pButtonGroup->addButton(ui->radioButton_pulse);
-
+    m_pButtonGroup->setExclusive(true);
     ui->radioButton_gyk->setCheckable(true);
-    // 按对象类型设置默认里程模式和控件显示
+    ui->radioButton_pulse->setCheckable(true);
+    m_pButtonGroup->addButton(ui->radioButton_gyk, 0);
+    m_pButtonGroup->addButton(ui->radioButton_pulse, 1);
     applyObjectType();
     connect(m_pButtonGroup, SIGNAL(buttonClicked(QAbstractButton *)), this, SLOT(onpButtonGroupClicked(QAbstractButton *)));
-    //	ui->groupBox->hide();
-
-    ui->lineEdit_pulse_width->setText(QString::number(g_program_setInfor.PulseWidth, 'f', 8)); // 里程，单位是米
-
-    timerprogress = NULL;
+    ui->lineEdit_pulse_width->setText(QString::number(g_program_setInfor.PulseWidth, 'f', 8)); // mm
+    timerprogress = nullptr;
     initStart();
-#if 0
- 	//上中下结构
-	QVBoxLayout *fullLayout = new QVBoxLayout();
-	fullLayout->setMargin(10);     //对话框左右边距10
-	fullLayout->setSpacing(10);    //上下边距
+    adjustSize();
+}
 
-	//上边
-	QHBoxLayout *upLayout = new QHBoxLayout();
+void QSetMileageDlg::buildMileageLayout()
+{
+    using namespace ModernWidgets;
+    auto *root = page(this);
+    root->addWidget(label(QStringLiteral("里程信息设置"), "pageTitle", this));
+    root->addWidget(label(QStringLiteral("设备控制 / 里程设置"), "muted", this));
+    auto *mode = panel(ui->groupBox);
+    auto *modeRow = new QHBoxLayout;
+    modeRow->addWidget(label(QStringLiteral("定位方式"), "sectionTitle", ui->groupBox));
+    modeRow->addStretch();
+    stylePair(ui->radioButton_pulse, ui->radioButton_gyk);
+    modeRow->addWidget(ui->radioButton_gyk);
+    modeRow->addWidget(ui->radioButton_pulse);
+    mode->addLayout(modeRow);
+    root->addWidget(ui->groupBox);
 
+    auto addReadout = [](QVBoxLayout *layout, QLabel *caption, QLabel *value, QLabel *unit) {
+        auto *frame = new QFrame;
+        frame->setObjectName(QStringLiteral("mileageReadout"));
+        auto *v = new QVBoxLayout(frame);
+        v->setContentsMargins(12, 8, 12, 10);
+        v->setSpacing(4);
+        ModernWidgets::role(caption, "muted");
+        ModernWidgets::role(unit, "muted");
+        value->setProperty("mileageValue", true);
+        value->setText(QStringLiteral("—"));
+        v->addWidget(caption);
+        auto *r = new QHBoxLayout;
+        r->addWidget(value); r->addWidget(unit); r->addStretch();
+        v->addLayout(r); layout->addWidget(frame);
+    };
+    auto addData = [](QGridLayout *grid, int row, QLabel *caption, QLabel *value, QLabel *unit) {
+        ModernWidgets::role(caption, "muted");
+        ModernWidgets::role(unit, "muted");
+        value->setText(QStringLiteral("—"));
+        value->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        grid->addWidget(caption, row, 0);
+        grid->addWidget(value, row, 1);
+        grid->addWidget(unit, row, 2);
+        grid->setColumnStretch(1, 1);
+    };
+    auto *pulse = panel(ui->groupBox_pulse);
+    pulse->addWidget(label(QStringLiteral("脉冲计数里程"), "sectionTitle", ui->groupBox_pulse));
+    ui->label_milUnit->setText(QStringLiteral("km"));
+    ui->label_speedUnit->setText(QStringLiteral("km/h"));
+    ui->label_pulseUnit_2->setText(QStringLiteral("mm"));
+    addReadout(pulse, ui->label_mil, ui->lineEdit_mil, ui->label_milUnit);
+    auto *pg = new QGridLayout;
+    pg->setVerticalSpacing(10);
+    addData(pg, 0, ui->label_speed, ui->lineEdit_speed, ui->label_speedUnit);
+    addData(pg, 1, ui->label_pulse, ui->lineEdit_pulse, ui->label_pulseUnit);
+    addData(pg, 2, ui->label_pulse_2, ui->lineEdit_pulse_width, ui->label_pulseUnit_2);
+    pulse->addLayout(pg);
+    auto *gyk = panel(ui->groupBox_2);
+    gyk->addWidget(label(QStringLiteral("车载定位系统里程"), "sectionTitle", ui->groupBox_2));
+    ui->label_mil_2->setText(QStringLiteral("实时里程 · GYK 等"));
+    ui->label_milUnit_2->setText(QStringLiteral("km"));
+    ui->label_milUnit_7->setText(QStringLiteral("km/h"));
+    ui->label_milUnit_3->setText(QStringLiteral("km"));
+    addReadout(gyk, ui->label_mil_2, ui->lineEdit_mil_gyk, ui->label_milUnit_2);
+    auto *gg = new QGridLayout;
+    gg->setVerticalSpacing(10);
+    addData(gg, 0, ui->label_mil_7, ui->lineEdit_speed_gyk, ui->label_milUnit_7);
+    addData(gg, 1, ui->label_mil_3, ui->lineEdit_mil_acc, ui->label_milUnit_3);
+    gyk->addLayout(gg); gyk->addStretch();
+    auto *cards = new QHBoxLayout;
+    cards->setSpacing(14);
+    cards->addWidget(ui->groupBox_pulse, 1);
+    cards->addWidget(ui->groupBox_2, 1);
+    root->addLayout(cards);
 
-	//上边.左边是脉冲计数里程
-	upLayout->addWidget(ui.groupBox_pulse);
-
-
-	//上边.右边是车载定位系统里程比如GYK
-	upLayout->addWidget(ui.groupBox_GYK);
-	
-	fullLayout->addLayout(upLayout);
-
-	this->setLayout(fullLayout);
-#endif
+    auto *settings = panel(ui->groupBox_set);
+    settings->addWidget(label(QStringLiteral("起止里程设置"), "sectionTitle", ui->groupBox_set));
+    auto *fields = new QHBoxLayout;
+    auto addField = [fields](QLabel *caption, QLineEdit *edit, QLabel *unit, const QString &placeholder) {
+        auto *v = new QVBoxLayout;
+        v->addWidget(caption);
+        auto *r = new QHBoxLayout;
+        edit->setMinimumHeight(40);
+        edit->setPlaceholderText(placeholder);
+        unit->setText(QStringLiteral("km"));
+        ModernWidgets::role(unit, "muted");
+        r->addWidget(edit, 1); r->addWidget(unit);
+        v->addLayout(r); fields->addLayout(v, 1);
+    };
+    ui->lineEdit_smil->setStyleSheet(QStringLiteral("QLineEdit { background: white; font-size: 18px; }"));
+    ui->lineEdit_emil->setStyleSheet(QStringLiteral("QLineEdit { background: white; font-size: 18px; }"));
+    addField(ui->label_smil, ui->lineEdit_smil, ui->label_smil_unit, QStringLiteral("请输入起始里程"));
+    addField(ui->label_emil, ui->lineEdit_emil, ui->label_mil_emil_unit, QStringLiteral("请输入终止里程"));
+    settings->addLayout(fields);
+    styleButton(ui->pushButton_set, true);
+    ui->pushButton_set->setMinimumWidth(120);
+    auto *actions = new QHBoxLayout;
+    actions->addStretch(); actions->addWidget(ui->pushButton_set);
+    settings->addLayout(actions);
+    root->addWidget(ui->groupBox_set);
+    setMinimumWidth(760);
+    setTabOrder(ui->radioButton_gyk, ui->radioButton_pulse);
+    setTabOrder(ui->radioButton_pulse, ui->lineEdit_smil);
+    setTabOrder(ui->lineEdit_smil, ui->lineEdit_emil);
+    setTabOrder(ui->lineEdit_emil, ui->pushButton_set);
 }
 
 QSetMileageDlg::~QSetMileageDlg()
@@ -90,6 +165,7 @@ void QSetMileageDlg::applyObjectType()
         ui->radioButton_gyk->setChecked(true);
         m_milMode = 0;
     }
+    ModernWidgets::setPairSelection(ui->radioButton_pulse, ui->radioButton_gyk, m_milMode);
 }
 
 void QSetMileageDlg::initStart()
@@ -153,15 +229,10 @@ void QSetMileageDlg::timerUpDateprogress()
 }
 void QSetMileageDlg::onpButtonGroupClicked(QAbstractButton *button)
 {
-    // 当前点击的按钮
-    if (button->text() == QStringLiteral("使用车载定位系统里程"))
-    {
-        m_milMode = 0;
-    }
-    else if (button->text() == QStringLiteral("使用脉冲计数里程"))
-    {
-        m_milMode = 1;
-    }
+    const int id = m_pButtonGroup->id(button);
+    if (id != 0 && id != 1) return;
+    m_milMode = id;
+    ModernWidgets::setPairSelection(ui->radioButton_pulse, ui->radioButton_gyk, m_milMode);
 }
 
 void QSetMileageDlg::on_pushButton_set()

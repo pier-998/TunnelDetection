@@ -1,166 +1,218 @@
-#include "QSetCameraDlg.h"
+﻿#include "QSetCameraDlg.h"
 #include "ui_QSetCameraDlg.h"
 #include <QCoreApplication>
 #include <QSaveFile>
+#include "ModernWidgets.h"
+#include "CameraUiHelper.h"
+#include <QGridLayout>
+#include <QScrollArea>
+#include <QButtonGroup>
+#include <QLineEdit>
+#include <QTimer>
+#include <QMessageBox>
+#include <QDebug>
+#include <QAction>
+#include <QPainter>
+#include <QShowEvent>
+#include <QScreen>
+#include <QGuiApplication>
+#include <QWindow>
 
 QSetCameraDlg::QSetCameraDlg(QWidget *parent)
-    : QDialog(parent)
-    , ui(new Ui::QSetCameraDlg)
+    : QDialog(parent), ui(new Ui::QSetCameraDlg)
 {
     ui->setupUi(this);
+    setStyleSheet(ModernStyle::sheet());
+    setWindowTitle(QStringLiteral("相机曝光与参数设置"));
+    resize(1200, 680);
+    setMinimumSize(780, 0);
+    setStyleSheet(ModernStyle::sheet() + QStringLiteral(R"QSS(
+QFrame[uiRole="cameraInfo"] { background: #EAF1F7; border: none; border-radius: 8px; }
+QLineEdit[uiRole="cameraMetric"] { background: transparent; border: none; padding: 0; color: #334155; }
+QLineEdit[uiRole="cameraAdjust"] { background: white; }
+QLineEdit[uiRole="cameraAdjust"]:read-only { background: #E2E8F0; color: #475569; border-color: #CBD5E1; }
+)QSS"));
+    using ModernWidgets::label;
+    auto *root = ModernWidgets::page(this);
+    root->addWidget(label(QStringLiteral("相机曝光与参数"), "pageTitle", this));
+    root->addWidget(label(QStringLiteral("设备控制  /  相机设置"), "muted", this));
 
-    	for (int i = 0; i < MAXCAMNUM; i++)
-	{
-		m_cam[i] = NULL;
-	}
+    auto *modeBox = new QGroupBox(this);
+    auto *modeLayout = ModernWidgets::panel(modeBox);
+    auto *modeRow = new QHBoxLayout;
+    modeRow->setSpacing(8);
+    modeRow->addWidget(label(QStringLiteral("亮度模式"), "sectionTitle", modeBox));
 
-	for (int i = 0; i < g_program_setInfor.CameraNumber; i++)
-	{
-		//gridlayout，每个相机的曝光和增益控制
-		QGridLayout *Layout_cam = new QGridLayout();
-		Layout_cam->setContentsMargins(0, 0, 0, 0);
-		Layout_cam->setContentsMargins(1, 1, 1, 1);    //对话框左右边距10
-	
-		Layout_cam->setSpacing(1);     //上下边距
+    // 保留原有单选控件及信号接口，按钮仅作为可见操作入口。
+    m_radioManual = new QRadioButton(modeBox);
+    m_radioAuto = new QRadioButton(modeBox);
+    m_radioManual->hide(); m_radioAuto->hide();
+    auto *modeGroup = new QButtonGroup(this);
+    modeGroup->addButton(m_radioManual); modeGroup->addButton(m_radioAuto);
+    m_radioManual->setChecked(true);
+    auto *manual = new QPushButton(QStringLiteral("手动亮度"), modeBox);
+    auto *automatic = new QPushButton(QStringLiteral("自动亮度"), modeBox);
+    automatic->setToolTip(QStringLiteral("隧道检测：洞外保持洞内稳定参数，洞内自动调节；手动检测按开始/停止采集控制。"));
+    ModernWidgets::stylePair(manual, automatic);
+    ModernWidgets::setPairSelection(manual, automatic, 1);
+    modeRow->addWidget(manual); modeRow->addWidget(automatic);
+    manual->setMinimumWidth(140); automatic->setMinimumWidth(140);
+    auto *modeHint = label(QStringLiteral("手动模式下可设置曝光和增益；自动模式下由系统自动调整。"), "muted", modeBox);
+    modeHint->setWordWrap(true); modeRow->addWidget(modeHint, 1);
+    modeLayout->addLayout(modeRow); root->addWidget(modeBox);
+    connect(manual, &QPushButton::clicked, m_radioManual, [this]{ m_radioManual->setChecked(true); });
+    connect(automatic, &QPushButton::clicked, m_radioAuto, [this]{ m_radioAuto->setChecked(true); });
+    connect(m_radioAuto, &QRadioButton::toggled, this, &QSetCameraDlg::onBrightnessModeChanged);
+    connect(m_radioAuto, &QRadioButton::toggled, this, [manual, automatic](bool on){
+        ModernWidgets::setPairSelection(manual, automatic, on ? 0 : 1);
+    });
 
-		//相机名称
-		QString strshow = QStringLiteral("相机：");
-
-		int CPos = g_cameraInfor[i].Name.indexOf('C', 0);
-		strshow += g_cameraInfor[i].Name.mid(0, CPos);
-		QLabel *label_cn = new QLabel(strshow);
-		Layout_cam->addWidget(label_cn, 0, 0, 1, 3);
-		label_cn->setAlignment(Qt::AlignCenter);
-		label_cn->setMinimumHeight(40);
-		label_cn->setMaximumHeight(40);
-		//相机曝光建议值
-// 		QString strus = QStringLiteral("曝光调整建议：" );
-// 		strus += QStringLiteral("(1)如非必要，不建议调整曝光值。");
-// 		strus += QStringLiteral("(2)曝光调整范围：5≤u≤30。");
-// 		QLabel *label_us_infor1 = new QLabel(QStringLiteral("曝光调整建议："));
-// 		Layout_cam->addWidget(label_us_infor1, 1, 0);
-// 		QLabel *label_us_infor2 = new QLabel(QStringLiteral("(1)如非必要，不建议调整曝光值。"));
-// 		Layout_cam->addWidget(label_us_infor2, 2, 0);
-		QString strcontext = QString(QStringLiteral("曝光调整范围:%1≤u≤%2范围")).arg(g_cameraInfor[i].ExposureTimeMin).arg(g_cameraInfor[i].ExposureTimeMax);
-  		QLabel *label_us_infor = new QLabel(strcontext);
- 		Layout_cam->addWidget(label_us_infor, 1, 0,1,3);
-		label_us_infor->setAlignment(Qt::AlignCenter);
-		label_us_infor->setMaximumHeight(40);
-		
-		QString strcontext1 = QString(QStringLiteral("增益调整范围:%1≤u≤%2范围")).arg(g_cameraInfor[i].GainMin).arg(g_cameraInfor[i].GainMax);
-		QLabel *label_gain_infor = new QLabel(strcontext1);
-		Layout_cam->addWidget(label_gain_infor, 2, 0, 1, 3);
-		label_gain_infor->setAlignment(Qt::AlignCenter);
-		label_gain_infor->setMaximumHeight(40);
-
-		QLabel *label_us = new QLabel(QStringLiteral("曝光(us)："));
-		LineEdit_us[i] = new QLineEdit;
-		Layout_cam->addWidget(label_us, 3, 0);
-		Layout_cam->addWidget(LineEdit_us[i], 3, 1);
-		label_us->setAlignment(Qt::AlignCenter);
-		LineEdit_us[i]->setFixedWidth(60);
-		QPushButton *pb_setus = new QPushButton(QStringLiteral("设置"));
-		pb_setus->setObjectName(QString::number(i, 10));
-		connect(pb_setus, &QPushButton::clicked, this, &QSetCameraDlg::pb_setus_Button);
-		Layout_cam->addWidget(pb_setus, 3, 2, 1, 1);
-		pb_setus->setMinimumWidth(120);
-		pb_setus->setMinimumHeight(40);
-		pb_setus->setProperty("variant", "primary");
-
-		QLabel *label_gain = new QLabel(QStringLiteral("增益："));
-		LineEdit_gain[i] = new QLineEdit;
-		Layout_cam->addWidget(label_gain, 4, 0);
-		Layout_cam->addWidget(LineEdit_gain[i], 4, 1);
-		label_gain->setAlignment(Qt::AlignCenter);
-		LineEdit_gain[i]->setFixedWidth(60);
-		QPushButton *pb_setgain = new QPushButton(QStringLiteral("设置"));
-		pb_setgain->setObjectName(QString::number(i, 10));
-		connect(pb_setgain, &QPushButton::clicked, this, &QSetCameraDlg::pb_setgain_Button);
-		Layout_cam->addWidget(pb_setgain, 4, 2, 1, 1);
-		pb_setgain->setMinimumWidth(120);
-		pb_setgain->setMinimumHeight(40);
-		pb_setgain->setProperty("variant", "primary");
-
-		QLabel *label_Frequency = new QLabel(QStringLiteral("行频："));
-		LineEdit_Frequency[i] = new QLineEdit;
-		Layout_cam->addWidget(label_Frequency,5, 0);
-		Layout_cam->addWidget(LineEdit_Frequency[i], 5, 1,1,2);
-		label_Frequency->setAlignment(Qt::AlignCenter);
-	//	LineEdit_Frequency[i]->setFixedWidth(60);
-
-		QLabel *label_DeqShow = new QLabel(QStringLiteral("显示队列："));
-		LineEdit_DeqShow[i] = new QLineEdit;
-		Layout_cam->addWidget(label_DeqShow, 6, 0);
-		Layout_cam->addWidget(LineEdit_DeqShow[i], 6, 1, 1, 2);
-		label_DeqShow->setAlignment(Qt::AlignCenter);
-
-		QLabel *label_DeqSave = new QLabel(QStringLiteral("存储队列："));
-		LineEdit_DeqSave[i] = new QLineEdit;
-		Layout_cam->addWidget(label_DeqSave, 7, 0);
-		Layout_cam->addWidget(LineEdit_DeqSave[i], 7, 1, 1, 2);
-		label_DeqSave->setAlignment(Qt::AlignCenter);
-
-		QLabel *label_DeqSet = new QLabel(QStringLiteral("内触发行频："));
-		LineEdit_DeqSet[i] = new QLineEdit;
-		Layout_cam->addWidget(label_DeqSet, 8, 0);
-		Layout_cam->addWidget(LineEdit_DeqSet[i], 8, 1);
-		label_DeqSet->setAlignment(Qt::AlignCenter);
-		LineEdit_DeqSet[i]->setFixedWidth(60);
-		QPushButton *pb_setfreg = new QPushButton(QStringLiteral("设置"));
-		pb_setfreg->setObjectName(QString::number(i, 10));
-		connect(pb_setfreg, &QPushButton::clicked, this, &QSetCameraDlg::pb_setfreg_Button);
-		Layout_cam->addWidget(pb_setfreg, 8, 2, 1, 1);
-		pb_setfreg->setMinimumWidth(120);
-		pb_setfreg->setMinimumHeight(40);
-		pb_setfreg->setProperty("variant", "primary");
-
-
-		ui->horizontalLayout->addLayout(Layout_cam);
-
-	}
-	//更新显示行频
-	timerprogress_freg = new QTimer(this);
-	connect(timerprogress_freg, SIGNAL(timeout()), this, SLOT(timerUpDate_freg()));
-	timerprogress_freg->setInterval(10);
-	timerprogress_freg->start();
-
-	//更新显示2个队列的长度
-	timerprogress_deque = new QTimer(this);
-	connect(timerprogress_deque, SIGNAL(timeout()), this, SLOT(timerUpDate_deque()));
-	timerprogress_deque->setInterval(10);//更新显示队列
-	timerprogress_deque->start();
-
-	// ===== 上下结构：上=亮度模式开关，下=相机参数 =====
-	// 下方 GroupBox：容纳原有 per-camera 控件（曝光/增益/行频/队列）
-	QGroupBox *bottomGroup = new QGroupBox(QStringLiteral("相机参数"), this);
-	bottomGroup->setLayout(ui->horizontalLayout);
-
-	// 上方 GroupBox：手动亮度 / 自动亮度 单选，默认手动
-	QGroupBox *topGroup = new QGroupBox(QStringLiteral("亮度模式"), this);
-	QHBoxLayout *topLayout = new QHBoxLayout();
-	m_radioManual = new QRadioButton(QStringLiteral("手动亮度"));
-	m_radioAuto = new QRadioButton(QStringLiteral("自动亮度"));
-	m_radioAuto->setToolTip(QStringLiteral("隧道检测：洞外保持洞内稳定参数，洞内自动调节；手动检测按开始/停止采集控制。"));
-	m_radioManual->setChecked(true); // 默认手动亮度
-	QButtonGroup *modeGroup = new QButtonGroup(this);
-	modeGroup->addButton(m_radioManual);
-	modeGroup->addButton(m_radioAuto);
-	topLayout->addWidget(m_radioManual);
-	topLayout->addWidget(m_radioAuto);
-	topLayout->addStretch();
-	topGroup->setLayout(topLayout);
-	topGroup->setMaximumHeight(60);
-	// 与全局总开关联动（QShowThd 负责边沿检测/复位/重播种）
-	connect(m_radioAuto, &QRadioButton::toggled, this, &QSetCameraDlg::onBrightnessModeChanged);
-
-	QVBoxLayout *mainLayout = new QVBoxLayout();
-	mainLayout->addWidget(topGroup);
-	mainLayout->addWidget(bottomGroup);
-	this->setLayout(mainLayout);
-
-	// 初值与界面一致：默认手动
-	g_autoBrightnessEnabled.store(false);
+    m_scroll = new QScrollArea(this);
+    m_scroll->setFrameShape(QFrame::NoFrame);
+    m_scroll->setWidgetResizable(true);
+    m_scroll->setStyleSheet(QStringLiteral(
+        "QScrollArea, QWidget#cameraScrollViewport, QWidget#cameraScrollContent { background: transparent; border: none; }"));
+    m_scroll->viewport()->setObjectName("cameraScrollViewport");
+    m_scroll->viewport()->setAutoFillBackground(false);
+    root->addWidget(m_scroll, 1);
+    for (int i = 0; i < MAXCAMNUM; ++i) m_cam[i] = nullptr;
+    rebuildCameraCards();
+    timerprogress_freg = new QTimer(this);
+    connect(timerprogress_freg, &QTimer::timeout, this, &QSetCameraDlg::timerUpDate_freg);
+    timerprogress_freg->start(10);
+    timerprogress_deque = new QTimer(this);
+    connect(timerprogress_deque, &QTimer::timeout, this, &QSetCameraDlg::timerUpDate_deque);
+    timerprogress_deque->start(10);
+    g_autoBrightnessEnabled.store(false);
 }
+
+void QSetCameraDlg::rebuildCameraCards()
+{
+    using ModernWidgets::label;
+    delete m_scroll->takeWidget();
+    auto *content = new QWidget;
+    content->setObjectName("cameraScrollContent");
+    content->setAutoFillBackground(false);
+    auto *grid = new QGridLayout(content);
+    grid->setAlignment(Qt::AlignTop);
+    grid->setContentsMargins(0, 0, 0, 0); grid->setSpacing(14);
+    const int count = qBound(0, int(g_program_setInfor.CameraNumber), int(MAXCAMNUM));
+    m_cardCount = count;
+    const int columns = 2;
+    for (int i = 0; i < MAXCAMNUM; ++i) {
+        m_name[i] = m_exposureRange[i] = m_gainRange[i] = nullptr;
+        LineEdit_us[i] = LineEdit_gain[i] = LineEdit_Frequency[i] = nullptr;
+        LineEdit_DeqShow[i] = LineEdit_DeqSave[i] = LineEdit_DeqSet[i] = nullptr;
+    }
+    // Draw a small lock icon without relying on external resources or fonts.
+    QPixmap lockPixmap(16, 16); lockPixmap.fill(Qt::transparent);
+    { QPainter painter(&lockPixmap); painter.setRenderHint(QPainter::Antialiasing);
+      painter.setPen(QPen(QColor("#64748B"), 1.5)); painter.setBrush(Qt::NoBrush);
+      painter.drawRoundedRect(QRectF(3,7,10,7), 1,1);
+      painter.drawArc(QRectF(5,2,6,10), 0, 180*16); }
+    for (int i = 0; i < count; ++i) {
+        auto *card = new QGroupBox(content);
+        auto *v = ModernWidgets::panel(card);
+        auto *header = new QHBoxLayout;
+        auto *name = label(CameraUiHelper::displayName(g_cameraInfor[i].Name), "sectionTitle", card);
+        m_name[i] = name;
+        name->setToolTip(g_cameraInfor[i].Name); header->addWidget(name); header->addStretch();
+        auto metric = [&](const QString &title, QLineEdit *&field, int width) {
+            header->addWidget(label(title, "muted", card));
+            field = new QLineEdit(card); field->setReadOnly(true); field->setFocusPolicy(Qt::NoFocus);
+            ModernWidgets::role(field, "cameraMetric"); field->setFixedWidth(width);
+            field->setPlaceholderText(QStringLiteral("—")); header->addWidget(field);
+        };
+        metric(QStringLiteral("行频："), LineEdit_Frequency[i], 104);
+        metric(QStringLiteral("显示队列："), LineEdit_DeqShow[i], 38);
+        metric(QStringLiteral("存储队列："), LineEdit_DeqSave[i], 38);
+        v->addLayout(header);
+        auto *line = new QFrame(card); line->setFrameShape(QFrame::HLine); line->setStyleSheet("color:#E2E8F0;"); v->addWidget(line);
+        auto *body = new QHBoxLayout; body->setSpacing(14);
+        auto *form = new QGridLayout; form->setSpacing(8); form->setColumnStretch(1,1);
+        auto edit = [&](int row, const QString &title, QLineEdit *&field, void (QSetCameraDlg::*slot)(), const QString &range, QLabel *&rangeLabel) {
+            form->addWidget(new QLabel(title, card), row, 0);
+            field = new QLineEdit(card); field->setMinimumWidth(75); field->setMinimumHeight(34);
+            ModernWidgets::role(field, "cameraAdjust"); form->addWidget(field,row,1);
+            auto *button = new QPushButton(QStringLiteral("设置"), card);
+            button->setObjectName(QString::number(i)); ModernWidgets::styleButton(button);
+            connect(button, &QPushButton::clicked, this, slot); form->addWidget(button,row,2);
+            rangeLabel = label(range,"muted",card);
+            form->addWidget(rangeLabel,row+1,1,1,2);
+            auto *lock = field->addAction(QIcon(lockPixmap), QLineEdit::TrailingPosition); lock->setVisible(false);
+            const bool autoMode = m_radioAuto->isChecked();
+            field->setReadOnly(autoMode); lock->setVisible(autoMode); button->setEnabled(!autoMode);
+            QLineEdit *input = field;
+            connect(m_radioAuto,&QRadioButton::toggled,card,[input,button,lock](bool on){
+                input->setReadOnly(on); lock->setVisible(on); button->setEnabled(!on);
+                input->style()->unpolish(input); input->style()->polish(input); input->update();
+            });
+        };
+        edit(0,QStringLiteral("曝光 (μs)"),LineEdit_us[i],&QSetCameraDlg::pb_setus_Button,
+             QStringLiteral("范围：%1 – %2").arg(g_cameraInfor[i].ExposureTimeMin).arg(g_cameraInfor[i].ExposureTimeMax), m_exposureRange[i]);
+        edit(2,QStringLiteral("增益"),LineEdit_gain[i],&QSetCameraDlg::pb_setgain_Button,
+             QStringLiteral("范围：%1 – %2").arg(g_cameraInfor[i].GainMin).arg(g_cameraInfor[i].GainMax), m_gainRange[i]);
+        body->addLayout(form, 3);
+        auto *sep = new QFrame(card); sep->setFrameShape(QFrame::VLine); sep->setStyleSheet("color:#E2E8F0;"); body->addWidget(sep);
+        auto *info = new QFrame(card); ModernWidgets::role(info,"cameraInfo");
+        auto *iv = new QVBoxLayout(info); iv->setContentsMargins(12,10,12,10);
+        iv->addWidget(label(QStringLiteral("相机信息"),"sectionTitle",info));
+        iv->addWidget(label(QStringLiteral("内触发行频"),"muted",info));
+        auto *debug = new QHBoxLayout;
+        LineEdit_DeqSet[i] = new QLineEdit(info); LineEdit_DeqSet[i]->setMinimumWidth(75); LineEdit_DeqSet[i]->setMinimumHeight(34);
+        debug->addWidget(LineEdit_DeqSet[i],1);
+        auto *set = new QPushButton(QStringLiteral("设置"),info); ModernWidgets::styleButton(set); set->setObjectName(QString::number(i));
+        connect(set,&QPushButton::clicked,this,&QSetCameraDlg::pb_setfreg_Button); debug->addWidget(set); iv->addLayout(debug); iv->addStretch();
+        body->addWidget(info,2); v->addLayout(body);
+        grid->addWidget(card,i/columns,i%columns);
+    }
+    if (!count) grid->addWidget(label(QStringLiteral("当前未配置相机"),"muted",content),0,0);
+    grid->setColumnStretch(0,1); grid->setColumnStretch(1,1);
+    m_scroll->setWidget(content);
+    content->ensurePolished();
+    grid->activate();
+}
+
+void QSetCameraDlg::refreshCameraConfig()
+{
+    const int count = qBound(0, int(g_program_setInfor.CameraNumber), int(MAXCAMNUM));
+    if (count != m_cardCount) rebuildCameraCards();
+    for (int i = 0; i < count; ++i) {
+        const auto &cfg = g_cameraInfor[i];
+        m_name[i]->setText(CameraUiHelper::displayName(cfg.Name));
+        m_name[i]->setToolTip(cfg.Name);
+        m_exposureRange[i]->setText(QStringLiteral("范围：%1 – %2").arg(cfg.ExposureTimeMin).arg(cfg.ExposureTimeMax));
+        m_gainRange[i]->setText(QStringLiteral("范围：%1 – %2").arg(cfg.GainMin).arg(cfg.GainMax));
+        if (!cfg.Name.trimmed().isEmpty()) {
+            LineEdit_us[i]->setText(QString::number(cfg.ExposureTime, 'f', 0));
+            LineEdit_gain[i]->setText(QString::number(cfg.Gain));
+            LineEdit_DeqSet[i]->setText(QString::number(cfg.LineFreq));
+        }
+    }
+    show_us();
+    show_gain();
+}
+
+void QSetCameraDlg::fitCameraWindow()
+{
+    ensurePolished();
+    auto *content = m_scroll->widget();
+    content->layout()->activate();
+    layout()->activate();
+    QScreen *screen = windowHandle() ? windowHandle()->screen() : QGuiApplication::primaryScreen();
+    const int maxHeight = screen ? qMax(1, screen->availableGeometry().height() - 70) : 900;
+    const int chrome = layout()->sizeHint().height() - m_scroll->sizeHint().height();
+    const int desired = chrome + content->layout()->sizeHint().height() + 4;
+    resize(width(), qMin(maxHeight, qMax(layout()->minimumSize().height(), desired)));
+}
+
+void QSetCameraDlg::showEvent(QShowEvent *event)
+{
+    QDialog::showEvent(event);
+    refreshCameraConfig();
+    fitCameraWindow();
+}
+
 // 手动/自动亮度切换：仅翻转全局总开关，其余逻辑全在 QShowThd 门控内，
 // 关闭时对既有流程零影响。
 void QSetCameraDlg::onBrightnessModeChanged()
@@ -176,7 +228,7 @@ QSetCameraDlg::~QSetCameraDlg()
 void QSetCameraDlg::show_us()
 {
 	//get所有相机的曝光
-	for (int i = 0; i < g_program_setInfor.CameraNumber; i++)
+	for (int i = 0; i < g_program_setInfor.CameraNumber && i < m_cardCount && i < MAXCAMNUM; i++)
 	{
 		if (m_cam[i] != NULL)
 		{
@@ -195,7 +247,7 @@ void QSetCameraDlg::show_us()
 void QSetCameraDlg::show_gain()
 {
 	//get所有相机的增益
-	for (int i = 0; i < g_program_setInfor.CameraNumber; i++)
+	for (int i = 0; i < g_program_setInfor.CameraNumber && i < m_cardCount && i < MAXCAMNUM; i++)
 	{
 		if (m_cam[i] != NULL)
 		{
@@ -214,7 +266,7 @@ void QSetCameraDlg::show_gain()
 void QSetCameraDlg::show_Frequency()
 {
 	//get所有相机的增益
-	for (int i = 0; i < g_program_setInfor.CameraNumber; i++)
+	for (int i = 0; i < g_program_setInfor.CameraNumber && i < m_cardCount && i < MAXCAMNUM; i++)
 	{
 		if (m_cam[i] != NULL)
 		{
@@ -236,10 +288,11 @@ void QSetCameraDlg::timerUpDate_freg()
 }
 void QSetCameraDlg::setCamera(ICamera *pDel[])
 {
-	for (int i = 0; i < g_program_setInfor.CameraNumber; i++)
-	{
-		m_cam[i] = pDel[i];
-	}
+    const int count = qBound(0, int(g_program_setInfor.CameraNumber), int(MAXCAMNUM));
+    for (int i = 0; i < MAXCAMNUM; ++i)
+        m_cam[i] = (pDel && i < count) ? pDel[i] : nullptr;
+    refreshCameraConfig();
+    if (isVisible()) fitCameraWindow();
 }
 void QSetCameraDlg::pb_setus_Button()
 {
@@ -363,10 +416,23 @@ bool QSetCameraDlg::saveManualCameraValue(int cameraIndex, const char *valueName
 
 	TiXmlElement *root = document.RootElement();
 	TiXmlElement *cameraData = root ? root->FirstChildElement("camera_data") : NULL;
-	const QString cameraName = QString("camera%1").arg(cameraIndex + 1, 2, 10, QChar('0'));
-	TiXmlElement *camera = cameraData ? cameraData->FirstChildElement(cameraName.toLocal8Bit().constData()) : NULL;
-	if (camera == NULL)
+	// Match the configured device name, not the display number or XML suffix.
+	if (!cameraData || cameraIndex < 0 || cameraIndex >= MAXCAMNUM ||
+	    cameraIndex >= g_program_setInfor.CameraNumber)
 		return false;
+	const QString configuredName = g_cameraInfor[cameraIndex].Name.trimmed();
+	if (configuredName.isEmpty()) return false;
+	TiXmlElement *camera = nullptr;
+	for (TiXmlElement *node = cameraData->FirstChildElement(); node;
+	     node = node->NextSiblingElement())
+	{
+		TiXmlElement *name = node->FirstChildElement("Name");
+		if (!name || !name->GetText()) continue;
+		if (QString::fromUtf8(name->GetText()).trimmed() != configuredName) continue;
+		if (camera) return false; // Ambiguous identity: do not write.
+		camera = node;
+	}
+	if (!camera) return false;
 
 	TiXmlElement *element = camera->FirstChildElement(valueName);
 	if (element == NULL)
@@ -430,7 +496,7 @@ void QSetCameraDlg::set_camera_freg(int icam, int ivalue)
 void QSetCameraDlg::timerUpDate_deque()
 {
 	//get所有相机的显示和存储队列大小
-	for (int i = 0; i < g_program_setInfor.CameraNumber; i++)
+	for (int i = 0; i < g_program_setInfor.CameraNumber && i < m_cardCount && i < MAXCAMNUM; i++)
 	{
 		if (m_cam[i] != NULL)
 		{

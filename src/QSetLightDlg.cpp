@@ -1,7 +1,24 @@
-#include "QSetLightDlg.h"
+﻿#include "QSetLightDlg.h"
 #include "ui_QSetLightDlg.h"
 #include "AcquisitionControl.h"
+#include "ModernWidgets.h"
+#include "CameraUiHelper.h"
 #include <limits>
+
+#include <QFrame>
+#include <QGroupBox>
+#include <QHBoxLayout>
+#include <QGridLayout>
+#include <QLabel>
+#include <QPushButton>
+#include <QSizePolicy>
+#include <QTimer>
+#include <QVBoxLayout>
+
+namespace {
+// 保留旧 setLED 接口的兼容参数，新版标签不使用直径。
+constexpr int kLedDiameter = 18;
+}
 
 QSetLightDlg::QSetLightDlg(QMilThd *milDetect, QWidget *parent,
                            std::unique_ptr<IDigitalOutput> output)
@@ -9,150 +26,79 @@ QSetLightDlg::QSetLightDlg(QMilThd *milDetect, QWidget *parent,
       ui(new Ui::QSetLightDlg)
 {
     ui->setupUi(this);
-
+    setStyleSheet(ModernStyle::sheet());
     set_milDetect = milDetect;
-    for (int i = 0; i < MAXCAMNUM; i++)
-    {
-        label_led[i] = NULL;
-    }
-
-    // 界面整体是上下结构
-    QVBoxLayout *fullLayout = new QVBoxLayout();
-    fullLayout->setContentsMargins(20, 20, 20, 20);
-    fullLayout->setSpacing(20); // 上下边距
-
-    // 1.上边是Hlayout,防水盖设置
-    ui->upLayout->setContentsMargins(20, 20, 20, 20);
-    ui->upLayout->setSpacing(20); // 上下边距
-
-    ui->pushButton_openGaizi->setMinimumWidth(260);
-    ui->pushButton_openGaizi->setMinimumHeight(80);
-    ui->pushButton_openGaizi->setProperty("variant", "primary");
+    for (int i = 0; i < MAXCAMNUM; ++i) label_led[i] = nullptr;
+    setWindowTitle(QStringLiteral("照明与防水盖控制"));
+    resize(900, 510);
+    using ModernWidgets::label;
+    using ModernWidgets::stylePair;
+    auto *root = ModernWidgets::page(this);
+    root->addWidget(label(QStringLiteral("照明与防水盖"), "pageTitle", this));
+    root->addWidget(label(QStringLiteral("设备控制  /  照明管理"), "muted", this));
+    auto *top = new QHBoxLayout;
+    top->setSpacing(14);
+    auto panel = [&](QGroupBox *box, const QString &title, const QString &hint, QPushButton *on, QPushButton *off) {
+        auto *v = ModernWidgets::panel(box);
+        v->addWidget(label(title, "sectionTitle", box));
+        if (!hint.isEmpty()) v->addWidget(label(hint, "muted", box));
+        auto *r = new QHBoxLayout; r->setSpacing(8);
+        stylePair(on, off);
+        r->addWidget(on); r->addWidget(off); r->addStretch(); v->addLayout(r);
+        top->addWidget(box, 1);
+    };
+    panel(ui->groupBox_fangshuigai, QStringLiteral("防水盖控制"), QString(), ui->pushButton_openGaizi, ui->pushButton_closeGaizi);
+    const bool gdEnabled = g_program_setInfor.onoff1784 != 0;
+    panel(ui->groupBox_gdLight, QStringLiteral("无砟轨道小车照明"), gdEnabled ? QStringLiteral("小车照明操作") : QStringLiteral("当前配置未启用"), ui->pushButton_GD_openzhaoming, ui->pushButton_GD_closemingzhao);
+    root->addLayout(top);
+    ui->pushButton_GD_openzhaoming->setEnabled(gdEnabled);
+    ui->pushButton_GD_closemingzhao->setEnabled(gdEnabled);
     connect(ui->pushButton_openGaizi, &QPushButton::clicked, this, &QSetLightDlg::pushButton_openGaizieSlot);
-    ui->upLayout->addWidget(ui->pushButton_openGaizi);
-
-    ui->pushButton_closeGaizi->setMinimumWidth(260);
-    ui->pushButton_closeGaizi->setMinimumHeight(80);
     connect(ui->pushButton_closeGaizi, &QPushButton::clicked, this, &QSetLightDlg::pushButton_closeGaiziSlot);
-    ui->upLayout->addWidget(ui->pushButton_closeGaizi);
-    ui->upLayout->addStretch(1);
-
-    ui->pushButton_GD_openzhaoming->setMinimumWidth(260);
-    ui->pushButton_GD_openzhaoming->setMinimumHeight(80);
-    ui->pushButton_GD_openzhaoming->setProperty("variant", "primary");
     connect(ui->pushButton_GD_openzhaoming, &QPushButton::clicked, this, &QSetLightDlg::pushButton_GD_openzhaomingSlot);
-    ui->upLayout->addWidget(ui->pushButton_GD_openzhaoming);
-    ui->upLayout->addStretch(1);
-
-    ui->pushButton_GD_closemingzhao->setMinimumWidth(260);
-    ui->pushButton_GD_closemingzhao->setMinimumHeight(80);
     connect(ui->pushButton_GD_closemingzhao, &QPushButton::clicked, this, &QSetLightDlg::pushButton_GD_closemingzhaoSlot);
-    ui->upLayout->addWidget(ui->pushButton_GD_closemingzhao);
-    ui->upLayout->addStretch(1);
-    if (g_program_setInfor.onoff1784 == 0)
-    {
-        ui->pushButton_GD_openzhaoming->setEnabled(false);
-        ui->pushButton_GD_closemingzhao->setEnabled(false);
+    auto *cam = ModernWidgets::panel(ui->groupBox_light);
+    auto *header = new QHBoxLayout;
+    header->addWidget(label(QStringLiteral("相机照明控制"), "sectionTitle", ui->groupBox_light));
+    header->addStretch();
+    stylePair(ui->pushButton_openAllLights, ui->pushButton_closeAllLights);
+    header->addWidget(ui->pushButton_openAllLights); header->addWidget(ui->pushButton_closeAllLights);
+    cam->addLayout(header);
+    auto *grid = new QGridLayout; grid->setSpacing(10);
+    const int count = qBound(0, int(g_program_setInfor.CameraNumber), int(MAXCAMNUM));
+    const int columns = count > 4 ? 3 : 2;
+    for (int i = 0; i < count; ++i) {
+        auto *tile = ModernWidgets::tile(ui->groupBox_light);
+        auto *v = new QVBoxLayout(tile); v->setContentsMargins(12, 10, 12, 10); v->setSpacing(9);
+        auto *r = new QHBoxLayout;
+        QString name = g_cameraInfor[i].Name.trimmed();
+        auto *n = label(CameraUiHelper::displayName(name), "sectionTitle", tile);
+        n->setToolTip(name); r->addWidget(n); r->addStretch();
+        label_led[i] = ModernWidgets::chip(tile);
+        const bool supported = AcquisitionControl::lightBit(i) != 0;
+        setLED(label_led[i], supported ? 4 : 5, kLedDiameter); r->addWidget(label_led[i]); v->addLayout(r);
+        auto *buttons = new QHBoxLayout;
+        auto *on = new QPushButton(QStringLiteral("开启照明"), tile);
+        auto *off = new QPushButton(QStringLiteral("关闭照明"), tile);
+        stylePair(on, off);
+        m_lightOn[i] = on; m_lightOff[i] = off;
+        on->setObjectName(QString::number(i)); off->setObjectName(QString::number(i));
+        on->setEnabled(supported); off->setEnabled(supported);
+        connect(on, &QPushButton::clicked, this, &QSetLightDlg::open_zhaoming_Slots);
+        connect(off, &QPushButton::clicked, this, &QSetLightDlg::close_zhaoming_Slots);
+        buttons->addWidget(on); buttons->addWidget(off); v->addLayout(buttons);
+        grid->addWidget(tile, i / columns, i % columns);
     }
-    else if (g_program_setInfor.onoff1784 == 1)
-    {
-        ui->pushButton_GD_openzhaoming->setEnabled(true);
-        ui->pushButton_GD_closemingzhao->setEnabled(true);
-    }
-
-    ui->groupBox_fangshuigai->setLayout(ui->upLayout);
-    fullLayout->addWidget(ui->groupBox_fangshuigai);
-
-    // 2.中间是Hlayout,分4段，看相机数量
-    ui->downLayout->setContentsMargins(20, 20, 20, 20);
-    ui->downLayout->setSpacing(20); // 上下边距
-    for (int i = 0; i < g_program_setInfor.CameraNumber && i < MAXCAMNUM; i++)
-    {
-        // gridlayout，每个相机的照明控制
-        QGridLayout *Layout_cam = new QGridLayout();
-        Layout_cam->setContentsMargins(0, 0, 0, 0);
-        Layout_cam->setContentsMargins(20, 20, 20, 20);
-        Layout_cam->setSpacing(20); // 上下边距
-
-        // 相机名称
-        QString strshow = QStringLiteral("相机：");
-        int CPos = g_cameraInfor[i].Name.indexOf('C', 0);
-        strshow += g_cameraInfor[i].Name.mid(0, CPos);
-
-        QLabel *label_cn = new QLabel(strshow);
-        Layout_cam->addWidget(label_cn, 0, 0);
-        label_cn->setAlignment(Qt::AlignCenter);
-
-        QPushButton *open_zhaoming = new QPushButton(QStringLiteral("打开照明"));
-        open_zhaoming->setObjectName(QString::number(i, 10));
-        connect(open_zhaoming, &QPushButton::clicked, this, &QSetLightDlg::open_zhaoming_Slots);
-        Layout_cam->addWidget(open_zhaoming, 1, 0, 1, 2);
-        open_zhaoming->setMinimumWidth(120);
-        open_zhaoming->setMinimumHeight(40);
-        open_zhaoming->setProperty("variant", "primary");
-
-        QPushButton *close_zhaoming = new QPushButton(QStringLiteral("关闭照明"));
-        close_zhaoming->setObjectName(QString::number(i, 10));
-        connect(close_zhaoming, &QPushButton::clicked, this, &QSetLightDlg::close_zhaoming_Slots);
-        Layout_cam->addWidget(close_zhaoming, 2, 0, 1, 2);
-        close_zhaoming->setMinimumWidth(120);
-        close_zhaoming->setMinimumHeight(40);
-
-        if (AcquisitionControl::lightBit(i) == 0)
-        {
-            open_zhaoming->setEnabled(false);
-            close_zhaoming->setEnabled(false);
-            open_zhaoming->setToolTip(QStringLiteral("当前 PCI-1761 仅接线支持前 6 路相机照明"));
-        }
-
-        // led
-        QString strled = strshow;
-        strled += ("led");
-        label_led[i] = new QLabel(strled);
-        Layout_cam->addWidget(label_led[i], 0, 1);
-        label_led[i]->setAlignment(Qt::AlignCenter);
-        setLED(label_led[i], 0, 40); // 回读成功前不显示为开启。
-        ui->downLayout->addLayout(Layout_cam, 1);
-    }
-
-    ui->groupBox_light->setLayout(ui->downLayout);
-    fullLayout->addWidget(ui->groupBox_light);
-
-    // 3.一键照明控制，两个按钮整体居中，宽度和单通道按钮保持一致。
-    QHBoxLayout *allLightLayout = new QHBoxLayout(ui->groupBox_allLight);
-    allLightLayout->setContentsMargins(10, 20, 10, 20);
-    allLightLayout->setSpacing(0);
-    const int columnCount = std::max(2, g_program_setInfor.CameraNumber);
-    if (columnCount > 2)
-    {
-        allLightLayout->addStretch(columnCount - 2);
-    }
-    for (QPushButton *button : {ui->pushButton_openAllLights, ui->pushButton_closeAllLights})
-    {
-        QVBoxLayout *buttonLayout = new QVBoxLayout();
-        buttonLayout->setContentsMargins(30, 0, 30, 0);
-        button->setMinimumSize(120, 40);
-        if (button == ui->pushButton_openAllLights)
-            button->setProperty("variant", "primary");
-        buttonLayout->addWidget(button);
-        allLightLayout->addLayout(buttonLayout, 2);
-    }
-    if (columnCount > 2)
-    {
-        allLightLayout->addStretch(columnCount - 2);
-    }
-    connect(ui->pushButton_openAllLights, &QPushButton::clicked,
-            this, &QSetLightDlg::open_all_camera_lights);
-    connect(ui->pushButton_closeAllLights, &QPushButton::clicked,
-            this, &QSetLightDlg::close_all_camera_lights);
-    ui->groupBox_allLight->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Maximum);
-    fullLayout->addWidget(ui->groupBox_allLight);
-
-    m_controlStatus = new QLabel(this);
-    m_controlStatus->setObjectName(QStringLiteral("lightControlStatus"));
-    m_controlStatus->setWordWrap(true);
-    fullLayout->addWidget(m_controlStatus);
-    this->setLayout(fullLayout);
+    if (count <= 0) cam->addWidget(label(QStringLiteral("当前未配置相机"), "muted", ui->groupBox_light));
+    cam->addLayout(grid); root->addWidget(ui->groupBox_light);
+    const bool hasLights = AcquisitionControl::lightMask(g_program_setInfor.CameraNumber) != 0;
+    ui->pushButton_openAllLights->setEnabled(hasLights); ui->pushButton_closeAllLights->setEnabled(hasLights);
+    connect(ui->pushButton_openAllLights, &QPushButton::clicked, this, &QSetLightDlg::open_all_camera_lights);
+    connect(ui->pushButton_closeAllLights, &QPushButton::clicked, this, &QSetLightDlg::close_all_camera_lights);
+    root->addStretch();
+    m_controlStatus = ModernWidgets::feedback(this);
+    setControlStatus(QStringLiteral("就绪"), "idle");
+    root->addWidget(m_controlStatus);
 
     m_coverTimer = new QTimer(this);
     m_coverTimer->setObjectName(QStringLiteral("coverActionTimer"));
@@ -188,12 +134,17 @@ bool QSetLightDlg::ensureOutputReady()
     return m_outputReady;
 }
 
+void QSetLightDlg::setControlStatus(const QString& text, const char* state)
+{
+    if (!m_controlStatus) return;
+    ModernStyle::setChip(m_controlStatus, text, state);
+}
+
 void QSetLightDlg::showControlError(const QString& action, const QString& error)
 {
     const QString message = QStringLiteral("%1失败（PCI-1761 设备号 %2）：%3")
                                 .arg(action).arg(g_program_setInfor.Pci1761Num).arg(error);
-    m_controlStatus->setStyleSheet(QStringLiteral("color: red;"));
-    m_controlStatus->setText(message);
+    setControlStatus(message, "error");
     qWarning().noquote() << message;
 }
 
@@ -222,6 +173,7 @@ void QSetLightDlg::startCover(bool open)
     if (!ensureOutputReady()) return;
     m_coverState = CoverState::Preparing;
     m_coverOpen = open;
+    ModernWidgets::setPairSelection(ui->pushButton_openGaizi, ui->pushButton_closeGaizi, open ? 1 : 0);
     m_coverDurationMs = seconds * 1000;
     ui->pushButton_openGaizi->setEnabled(false);
     ui->pushButton_closeGaizi->setEnabled(false);
@@ -231,8 +183,7 @@ void QSetLightDlg::startCover(bool open)
         finishCover(m_controlStatus->text());
         return;
     }
-    m_controlStatus->setStyleSheet(QString());
-    m_controlStatus->setText(open ? QStringLiteral("正在打开防水盖…") : QStringLiteral("正在关闭防水盖…"));
+    setControlStatus(open ? QStringLiteral("正在打开防水盖…") : QStringLiteral("正在关闭防水盖…"), "busy");
     m_coverTimer->start(1000);
 }
 
@@ -283,14 +234,13 @@ void QSetLightDlg::finishCover(const QString& error)
     if (!finalError.isEmpty())
     {
         // 方向保持原状；下次请求必须先确认 R7 断电后再设置 R2。
-        m_controlStatus->setStyleSheet(QStringLiteral("color: red;"));
-        m_controlStatus->setText(finalError);
+        setControlStatus(finalError, "error");
         m_coverState = CoverState::Fault;
+        ModernWidgets::setPairSelection(ui->pushButton_openGaizi, ui->pushButton_closeGaizi, -1);
     }
     else
     {
-        m_controlStatus->setStyleSheet(QString());
-        m_controlStatus->setText(QStringLiteral("防水盖控制指令执行完成（请确认实际位置）"));
+        setControlStatus(QStringLiteral("防水盖控制指令执行完成"), "ok");
     }
     ui->pushButton_openGaizi->setEnabled(true);
     ui->pushButton_closeGaizi->setEnabled(true);
@@ -305,9 +255,11 @@ void QSetLightDlg::setCameraLights(unsigned char mask, bool on)
     {
         if (m_coverState == CoverState::Idle)
         {
-            m_controlStatus->setStyleSheet(QString());
-            m_controlStatus->setText(action + QStringLiteral("指令执行完成"));
+            setControlStatus(action + QStringLiteral("指令执行完成"), "ok");
         }
+        freshLedStatus();
+    }
+    else {
         freshLedStatus();
     }
 }
@@ -356,6 +308,7 @@ void QSetLightDlg::pushButton_GD_openzhaomingSlot()
     set_milDetect->JieTongCmd(QMilThd::A_Camera02_23_24_R4_0x10); // 相机2
     set_milDetect->JieTongCmd(QMilThd::A_Camera03_25_26_R5_0x20); // 相机3
     set_milDetect->JieTongCmd(QMilThd::A_Camera04_27_28_R6_0x40); // 相机4
+    ModernWidgets::setPairSelection(ui->pushButton_GD_openzhaoming, ui->pushButton_GD_closemingzhao, 1);
 }
 void QSetLightDlg::pushButton_GD_closemingzhaoSlot()
 {
@@ -363,6 +316,7 @@ void QSetLightDlg::pushButton_GD_closemingzhaoSlot()
     set_milDetect->DuankaiCmd(QMilThd::A_Camera02_23_24_R4_0x10); // 相机2
     set_milDetect->DuankaiCmd(QMilThd::A_Camera03_25_26_R5_0x20); // 相机3
     set_milDetect->DuankaiCmd(QMilThd::A_Camera04_27_28_R6_0x40); // 相机4
+    ModernWidgets::setPairSelection(ui->pushButton_GD_openzhaoming, ui->pushButton_GD_closemingzhao, 0);
 }
 
 ////1761卡每个通道继电器指示灯//////////////////////////////////////////////////////////////////////
@@ -371,112 +325,34 @@ void QSetLightDlg::pushButton_GD_closemingzhaoSlot()
 // size  单位是像素
 void QSetLightDlg::setLED(QLabel *label, int color, int size)
 {
-    // 将label中的文字清空
-    label->setText("");
-    // 先设置矩形大小
-    // 如果ui界面设置的label大小比最小宽度和高度小，矩形将被设置为最小宽度和最小高度；
-    // 如果ui界面设置的label大小比最小宽度和高度大，矩形将被设置为最大宽度和最大高度；
-    QString min_width = QString("min-width: %1px;").arg(size);             // 最小宽度：size
-    QString min_height = QString("min-height: %1px;").arg(size);           // 最小高度：size
-    QString max_width = QString("max-width: %1px;").arg(size);             // 最小宽度：size
-    QString max_height = QString("max-height: %1px;").arg(size);           // 最小高度：size
-                                                                           // 再设置边界形状及边框
-    QString border_radius = QString("border-radius: %1px;").arg(size / 2); // 边框是圆角，半径为size/2
-    QString border = QString("border:1px solid black;");                   // 边框为1px黑色
-                                                                           // 最后设置背景颜色
-    QString background = "background-color:";
-    switch (color)
-    {
-    case 0:
-        // 灰色
-        background += "rgb(190,190,190)";
-        break;
-    case 1:
-        // 红色
-        background += "rgb(255,0,0)";
-        break;
-    case 2:
-        // 绿色
-        background += "rgb(0,255,0)";
-        break;
-    case 3:
-        // 黄色
-        background += "rgb(255,255,0)";
-        break;
-    default:
-        break;
+    if (!label) return;
+    Q_UNUSED(size);
+    ModernWidgets::role(label, "chip");
+    switch (color) {
+    case 0: ModernWidgets::lightChip(label, false); break;
+    case 1: ModernStyle::setChip(label, QStringLiteral("故障"), "error"); break;
+    case 2: ModernWidgets::lightChip(label, true); break;
+    case 3: ModernStyle::setChip(label, QStringLiteral("回读失败"), "warn"); break;
+    case 5: ModernStyle::setChip(label, QStringLiteral("未接线"), "idle"); break;
+    default: ModernStyle::setChip(label, QStringLiteral("未知"), "idle"); break;
     }
-
-    const QString SheetStyle = min_width + min_height + max_width + max_height + border_radius + border + background;
-    label->setStyleSheet(SheetStyle);
 }
+
 void QSetLightDlg::freshLedStatus()
 {
-    // 读回1761状态，刷新led状态
     unsigned char portData = 0;
-    if (!m_outputReady) return;
-    if (!m_output->ReadValue(portData))
-    {
-        showControlError(QStringLiteral("照明状态回读"), m_output->LastError());
-        for (int i = 0; i < MAXCAMNUM; ++i)
-            if (label_led[i]) setLED(label_led[i], 3, 40);
-        return;
+    const bool ok = m_outputReady && m_output->ReadValue(portData);
+    if (m_outputReady && !ok) showControlError(QStringLiteral("照明状态回读"), m_output->LastError());
+    int supported = 0, enabled = 0;
+    for (int i = 0; i < MAXCAMNUM; ++i) {
+        if (!label_led[i]) continue;
+        const auto bit = AcquisitionControl::lightBit(i);
+        if (bit) { ++supported; if (ok && (portData & bit)) ++enabled; }
+        ModernWidgets::setPairSelection(m_lightOn[i], m_lightOff[i], ok && bit ? ((portData & bit) ? 1 : 0) : -1);
+        setLED(label_led[i], !bit ? 5 : !m_outputReady ? 4 : !ok ? 3 : (portData & bit) ? 2 : 0, kLedDiameter);
     }
-
-    int i0 = portData >> (0) & 1;
-    int i1 = portData >> (1) & 1;
-    int i2 = portData >> (2) & 1;
-    int i3 = portData >> (3) & 1; // 第1个相机
-    int i4 = portData >> (4) & 1; // 第2个相机
-    int i5 = portData >> (5) & 1; // 第3个相机
-    int i6 = portData >> (6) & 1; // 第4个相机
-    int i7 = portData >> (7) & 1;
-
-    // 第1个相机,0:grey 1:red 2:green 3:yellow
-    if (label_led[0] != NULL)
-    {
-        if (i3 == 1)
-            setLED(label_led[0], 2, 40);
-        else if (i3 == 0)
-            setLED(label_led[0], 0, 40);
-    }
-
-    // 第2个相机,0:grey 1:red 2:green 3:yellow
-    if (label_led[1] != NULL)
-    {
-        if (i4 == 1)
-            setLED(label_led[1], 2, 40);
-        else if (i4 == 0)
-            setLED(label_led[1], 0, 40);
-    }
-
-    // 第3个相机,0:grey 1:red 2:green 3:yellow
-    if (label_led[2] != NULL)
-    {
-        if (i5 == 1)
-            setLED(label_led[2], 2, 40);
-        else if (i5 == 0)
-            setLED(label_led[2], 0, 40);
-    }
-
-    // 第4个相机,0:grey 1:red 2:green 3:yellow
-    if (label_led[3] != NULL)
-    {
-        if (i6 == 1)
-            setLED(label_led[3], 2, 40);
-        else if (i6 == 0)
-            setLED(label_led[3], 0, 40);
-    }
-
-    // 第5、6个相机分别使用R0、R1，与单通道开关的映射一致。
-    if (label_led[4] != NULL)
-    {
-        setLED(label_led[4], i0 ? 2 : 0, 40);
-    }
-    if (label_led[5] != NULL)
-    {
-        setLED(label_led[5], i1 ? 2 : 0, 40);
-    }
+    ModernWidgets::setPairSelection(ui->pushButton_openAllLights, ui->pushButton_closeAllLights,
+        !ok || !supported ? -1 : enabled == supported ? 1 : enabled == 0 ? 0 : -1);
 }
 
 //////////////////////////////////////////////////////////////////////////
@@ -484,3 +360,4 @@ void QSetLightDlg::get1761xuhao()
 {
     if (auto* hardware = dynamic_cast<CDiDo*>(m_output.get())) hardware->get1761xuhao();
 }
+

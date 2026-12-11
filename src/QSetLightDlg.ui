@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="UTF-8"?>
+<?xml version='1.0' encoding='UTF-8'?>
 <ui version="4.0">
  <class>QSetLightDlg</class>
  <widget class="QDialog" name="QSetLightDlg">
@@ -6,111 +6,38 @@
    <rect>
     <x>0</x>
     <y>0</y>
-    <width>851</width>
-    <height>554</height>
+    <width>900</width>
+    <height>510</height>
    </rect>
   </property>
   <property name="windowTitle">
-   <string>Dialog</string>
+   <string>设置照明-防水盖开闭</string>
   </property>
   <widget class="QGroupBox" name="groupBox_fangshuigai">
-   <property name="geometry">
-    <rect>
-     <x>10</x>
-     <y>60</y>
-     <width>471</width>
-     <height>301</height>
-    </rect>
-   </property>
-   <property name="title">
-    <string>防水盖控制</string>
-   </property>
-   <property name="alignment">
-    <set>Qt::AlignmentFlag::AlignCenter</set>
-   </property>
-   <widget class="QWidget" name="horizontalLayoutWidget">
-    <property name="geometry">
-     <rect>
-      <x>0</x>
-      <y>110</y>
-      <width>527</width>
-      <height>80</height>
-     </rect>
+   <widget class="QPushButton" name="pushButton_openGaizi">
+    <property name="text">
+     <string>打开防水盖</string>
     </property>
-    <layout class="QHBoxLayout" name="upLayout">
-     <item>
-      <widget class="QPushButton" name="pushButton_closeGaizi">
-       <property name="text">
-        <string>关闭防水盖</string>
-       </property>
-      </widget>
-     </item>
-     <item>
-      <widget class="QPushButton" name="pushButton_openGaizi">
-       <property name="text">
-        <string>打开防水盖</string>
-       </property>
-      </widget>
-     </item>
-     <item>
-      <widget class="QPushButton" name="pushButton_GD_openzhaoming">
-       <property name="text">
-        <string>无砟轨道小车开启照明</string>
-       </property>
-      </widget>
-     </item>
-     <item>
-      <widget class="QPushButton" name="pushButton_GD_closemingzhao">
-       <property name="text">
-        <string>无砟轨道小车关闭照明</string>
-       </property>
-      </widget>
-     </item>
-    </layout>
+   </widget>
+   <widget class="QPushButton" name="pushButton_closeGaizi">
+    <property name="text">
+     <string>关闭防水盖</string>
+    </property>
+   </widget>
+  </widget>
+  <widget class="QGroupBox" name="groupBox_gdLight">
+   <widget class="QPushButton" name="pushButton_GD_openzhaoming">
+    <property name="text">
+     <string>开启照明</string>
+    </property>
+   </widget>
+   <widget class="QPushButton" name="pushButton_GD_closemingzhao">
+    <property name="text">
+     <string>关闭照明</string>
+    </property>
    </widget>
   </widget>
   <widget class="QGroupBox" name="groupBox_light">
-   <property name="geometry">
-    <rect>
-     <x>490</x>
-     <y>100</y>
-     <width>331</width>
-     <height>171</height>
-    </rect>
-   </property>
-   <property name="title">
-    <string>相机照明控制</string>
-   </property>
-   <property name="alignment">
-    <set>Qt::AlignmentFlag::AlignCenter</set>
-   </property>
-   <widget class="QWidget" name="horizontalLayoutWidget_2">
-    <property name="geometry">
-     <rect>
-      <x>80</x>
-      <y>30</y>
-      <width>160</width>
-      <height>80</height>
-     </rect>
-    </property>
-    <layout class="QHBoxLayout" name="downLayout"/>
-   </widget>
-  </widget>
-  <widget class="QGroupBox" name="groupBox_allLight">
-   <property name="geometry">
-    <rect>
-     <x>10</x>
-     <y>400</y>
-     <width>811</width>
-     <height>100</height>
-    </rect>
-   </property>
-   <property name="title">
-    <string>一键照明控制</string>
-   </property>
-   <property name="alignment">
-    <set>Qt::AlignmentFlag::AlignCenter</set>
-   </property>
    <widget class="QPushButton" name="pushButton_openAllLights">
     <property name="text">
      <string>全部打开照明</string>
@@ -123,6 +50,6 @@
    </widget>
   </widget>
  </widget>
- <resources/>
- <connections/>
+ <resources />
+ <connections />
 </ui>

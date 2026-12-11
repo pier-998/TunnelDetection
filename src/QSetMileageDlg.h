@@ -2,6 +2,8 @@
 #define QSETMILEAGEDLG_H
 
 #include <QDialog>
+#include <QButtonGroup>
+#include <QTimer>
 #include "Globals.h"
 #include "QMilThd.h"
 
@@ -39,6 +41,7 @@ signals:
     void Mil_time_signals(double dmil, double dspeed);
 
 private:
+    void buildMileageLayout();
     Ui::QSetMileageDlg *ui;
 };
 

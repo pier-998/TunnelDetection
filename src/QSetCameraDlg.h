@@ -1,10 +1,16 @@
-#ifndef QSETCAMERADLG_H
+﻿#ifndef QSETCAMERADLG_H
 #define QSETCAMERADLG_H
 
 #include <QDialog>
 #include <QRadioButton>
+#include <QLineEdit>
+#include <QTimer>
 #include "Globals.h"
 #include "Camera.h"
+
+class QLabel;
+class QScrollArea;
+class QShowEvent;
 
 namespace Ui {
 class QSetCameraDlg;
@@ -49,9 +55,21 @@ private slots :
 	void timerUpDate_deque(); //自动更新2个队列
 	void onBrightnessModeChanged(); //手动/自动亮度切换
     
+protected:
+    void showEvent(QShowEvent *event) override;
+
 private:
+    void rebuildCameraCards();
+    void refreshCameraConfig();
+    void fitCameraWindow();
+    QScrollArea *m_scroll = nullptr;
+    int m_cardCount = 0;
+    QLabel *m_name[MAXCAMNUM] = {};
+    QLabel *m_exposureRange[MAXCAMNUM] = {};
+    QLabel *m_gainRange[MAXCAMNUM] = {};
     bool saveManualCameraValue(int cameraIndex, const char *valueName, const QString &value);
     Ui::QSetCameraDlg *ui;
 };
 
 #endif // QSETCAMERADLG_H
+

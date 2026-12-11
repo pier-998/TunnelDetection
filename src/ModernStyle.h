@@ -6,6 +6,7 @@
 #include <QLabel>
 #include <QString>
 #include <QStyle>
+#include <QVariant>
 
 namespace ModernStyle {
 
@@ -33,7 +34,7 @@ inline void setChip(QLabel *label, const QString &text, const char *state)
 {
     if (!label) return;
     label->setText(text);
-    label->setProperty("state", state);
+    label->setProperty("state", QString::fromLatin1(state));
     label->style()->unpolish(label);
     label->style()->polish(label);
 }
@@ -103,6 +104,14 @@ QLabel#statusChip[state="saving"] { background: #DDE9F7; color: #2D5A93; }  /* �
 QLabel#statusChip[state="error"]  { background: #F7E1E1; color: #99403F; }  /* 存储失败：柔红 */
 QLabel#imgView { background: @dark@; border: 1px solid #1E293B; border-radius: 6px; color: #64748B; font-size: 14px; }
 
+/* ---------- 照明/防水盖对话框 ---------- */
+QFrame#camCard { background: #F8FAFC; border: 1px solid @border@; border-radius: 10px; }
+QLabel#camCardTitle { font-size: 14px; font-weight: bold; color: @text@; }
+QLabel#lightControlStatus { background: @card@; border: 1px solid @border@; border-radius: 8px; padding: 8px 12px; color: @textSub@; }
+QLabel#lightControlStatus[state="busy"]  { background: #E0F2FE; border-color: #BAE6FD; color: #075985; }
+QLabel#lightControlStatus[state="ok"]    { background: #E1F0E6; border-color: #BBE3C9; color: #2F6B45; }
+QLabel#lightControlStatus[state="error"] { background: #F7E1E1; border-color: #F0C0C0; color: #99403F; }
+
 QLCDNumber { background: @lcdBg@; color: @lcdFg@; border: 1px solid #1E293B; border-radius: 6px; }
 
 /* ---------- 隧道列表 ---------- */
@@ -123,6 +132,34 @@ QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; }
 QScrollBar::add-page, QScrollBar::sub-page { background: transparent; }
 
 QToolTip { background: @text@; color: white; border: none; padding: 5px 8px; }
+
+/* ---------- 通用子界面组件（按属性选择，不绑定业务名称） ---------- */
+QGroupBox[uiRole="panel"] { margin-top: 0; padding-top: 0; }
+QFrame[uiRole="tile"] { background: #F8FAFC; border: 1px solid @border@; border-radius: 8px; }
+QLabel[uiRole="pageTitle"] { font-size: 22px; font-weight: bold; }
+QLabel[uiRole="sectionTitle"] { font-size: 15px; font-weight: bold; }
+QLabel[uiRole="muted"] { color: @textSub@; font-size: 12px; }
+QPushButton[variant="soft"] { background: #EAF1F7; color: #334155; border-color: #CBD5E1; }
+QPushButton[variant="soft"]:hover, QPushButton[variant="outline"]:hover { background: #E2E8F0; border-color: #94A3B8; }
+QPushButton[variant="soft"]:pressed, QPushButton[variant="outline"]:pressed { background: #CBD5E1; }
+QPushButton[variant="soft"]:disabled, QPushButton[variant="outline"]:disabled { background: @bg@; color: #94A3B8; border-color: @border@; }
+QPushButton[variant="soft"]:focus, QPushButton[variant="outline"]:focus { border-color: @accent@; }
+QPushButton[variant="choice"] { background: @card@; color: @text@; border: 1px solid #CBD5E1; }
+QPushButton[variant="choice"]:hover { background: #F1F5F9; border-color: #94A3B8; }
+QPushButton[variant="choice"][selected="true"] { background: #CBD5E1; color: #1E293B; border-color: #94A3B8; }
+QPushButton[variant="choice"]:pressed { background: #B8C5D4; }
+QPushButton[variant="choice"]:focus { border-color: @accent@; }
+QPushButton[variant="choice"]:disabled { background: @bg@; color: #94A3B8; border-color: @border@; }
+QPushButton[variant="choice"][selected="true"]:disabled { background: #CBD5E1; color: #64748B; border-color: #94A3B8; }
+QLabel[uiRole="chip"] { background: #E8ECF1; color: #64748B; border-radius: 8px; padding: 3px 10px; }
+QLabel[uiRole="chip"][state="ok"] { background: #E1F0E6; color: #2F6B45; }
+QLabel[uiRole="chip"][state="warn"] { background: #FBF3D5; color: #8A6D1D; }
+QLabel[uiRole="chip"][state="error"] { background: #F7E1E1; color: #99403F; }
+QLabel[uiRole="feedback"] { background: @card@; border: 1px solid @border@; border-radius: 8px; padding: 8px 12px; color: @textSub@; }
+QLabel[uiRole="feedback"][state="busy"] { background: #E0F2FE; border-color: #BAE6FD; color: #075985; }
+QLabel[uiRole="feedback"][state="ok"] { background: #E1F0E6; border-color: #BBE3C9; color: #2F6B45; }
+QLabel[uiRole="feedback"][state="error"] { background: #F7E1E1; border-color: #F0C0C0; color: #99403F; }
+
 )QSS");
 
     s.replace("@bg@", p.bg).replace("@card@", p.card).replace("@border@", p.border)

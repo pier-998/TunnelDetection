@@ -20,7 +20,7 @@ TunnelDetection::TunnelDetection(QWidget* parent)
 {
     ui->setupUi(this);
 
-    setWindowTitle(QStringLiteral("隧道图像采集程序V2.10"));
+    setWindowTitle(QStringLiteral("隧道图像采集程序V2.11"));
     setWindowIcon(QIcon(":/images/app.png"));
     setStyleSheet(ModernStyle::sheet()); // 现代浅色主题（放在创建控件之前，后面按工具栏高度计算显示区域时才准确）
 
