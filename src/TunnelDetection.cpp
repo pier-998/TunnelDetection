@@ -2580,6 +2580,9 @@ void TunnelDetection::autoModelActionSlot()
     myflg = true;
     m_autoSaving = false;
     m_autoSkipCurrent = false;
+    m_autoGroupIndices.clear();
+    m_autoGroupNumbers.clear();
+    m_autoGroupNames.clear();
     m_tunnelAlarm.assign(gtunnel_ledger_struct.size(), QString());
     m_tunnelHandled.assign(gtunnel_ledger_struct.size(), 0);
     m_missBaselineDone = false;
@@ -2610,12 +2613,15 @@ void TunnelDetection::stopAutoModelActionSlot()
     if (!timerprogress_auto->isActive())
         return;
 
-    const bool inRange = (m_idx >= 0 && m_idx < static_cast<int>(gtunnel_ledger_struct.size()));
-    if (m_autoSaving)
+    const int activeAutoTunnel = m_autoGroupIndices.empty() ? m_idx : m_autoGroupIndices.front();
+    const bool inRange = (activeAutoTunnel >= 0 && activeAutoTunnel < static_cast<int>(gtunnel_ledger_struct.size()));
+    if (m_autoSaving || !m_autoGroupIndices.empty())
     {
         QString name;
         if (inRange)
-            name = gtunnel_ledger_struct.at(m_idx).tunnelNumber + gtunnel_ledger_struct.at(m_idx).tunnelName;
+            name = m_autoGroupIndices.size() > 1
+                       ? (m_autoGroupNumbers + QStringLiteral("-") + m_autoGroupNames)
+                       : (gtunnel_ledger_struct.at(activeAutoTunnel).tunnelNumber + gtunnel_ledger_struct.at(activeAutoTunnel).tunnelName);
         const QMessageBox::StandardButton answer = QMessageBox::question(
             this, QStringLiteral("停止自动模式"),
             QStringLiteral("当前正在自动存储：%1\n停止自动模式将同时结束本次存储并写入检测台账，确认停止吗？").arg(name),
@@ -2627,15 +2633,28 @@ void TunnelDetection::stopAutoModelActionSlot()
     // 先停定时器，避免停止过程中再次进入自动判断
     timerprogress_auto->stop();
 
-    if (m_autoSaving)
+    if (m_autoSaving || !m_autoGroupIndices.empty())
     {
-        const int idx = m_idx;
+        const int idx = activeAutoTunnel;
         const double mil = (g_program_setInfor.GYK0_or_COR1 == 1) ? m_dmil_GYK_Cor : m_dmil_GYK;
         if (idx >= 0 && idx < static_cast<int>(m_tunnelAlarm.size()))
             m_tunnelAlarm[idx] = QStringLiteral("操作员手动停止自动模式，本隧道可能未录完整");
-        auto_stop_acq_slots(idx, false); // 停止存储并写台账（不弹覆盖提示），内部清 m_autoSaving
-        if (idx >= 0 && idx < static_cast<int>(gtunnel_ledger_struct.size()))
+        auto_stop_acq_slots(idx, false); // 停止存储并写合并台账（不弹覆盖提示）
+        const std::vector<int> group = m_autoGroupIndices;
+        if (!group.empty())
+        {
+            for (int tunnelIdx : group)
+                if (tunnelIdx >= 0 && tunnelIdx < static_cast<int>(gtunnel_ledger_struct.size()))
+                    setAutoMilCell(gtunnel_ledger_struct.at(tunnelIdx).ixh - 1, icow_table_emil, mil, false);
+        }
+        else if (idx >= 0 && idx < static_cast<int>(gtunnel_ledger_struct.size()))
+        {
             setAutoMilCell(gtunnel_ledger_struct.at(idx).ixh - 1, icow_table_emil, mil, true);
+        }
+        m_autoGroupIndices.clear();
+        m_autoGroupNumbers.clear();
+        m_autoGroupNames.clear();
+        m_autoSkipCurrent = false;
     }
     renew_active_camera();
 
@@ -2645,6 +2664,9 @@ void TunnelDetection::stopAutoModelActionSlot()
     select_tunnel_flag = true;
     myflg = true;
     m_autoSkipCurrent = false;
+    m_autoGroupIndices.clear();
+    m_autoGroupNumbers.clear();
+    m_autoGroupNames.clear();
     m_exposureSessionAutomatic = false;
     m_idx = (g_program_setInfor.ObjectType == QStringLiteral("无砟轨道")) ? 0 : -1;
 
@@ -3014,11 +3036,32 @@ bool TunnelDetection::writeCsv()
         if ((!gtunnel_ledger_struct.empty()) && (m_idx >= 0)) // 为了适配无砟轨道小车的检测台账，加了=0
         {
             tunnel_data_struct td = gtunnel_ledger_struct.at(m_idx);
+            QString tunnelNumber = td.tunnelNumber;
+            QString tunnelName = td.tunnelName;
+            if (m_autoGroupIndices.size() > 1)
+            {
+                tunnelNumber = m_autoGroupNumbers;
+                tunnelName = m_autoGroupNames;
+                const tunnel_data_struct& first = gtunnel_ledger_struct.at(m_autoGroupIndices.front());
+                const tunnel_data_struct& last = gtunnel_ledger_struct.at(m_autoGroupIndices.back());
+                td.tunnel_startMil = qMin(first.tunnel_startMil, last.tunnel_startMil);
+                td.tunnel_endMil = qMax(first.tunnel_endMil, last.tunnel_endMil);
+                td.tunnel_centreMil = (td.tunnel_startMil + td.tunnel_endMil) / 2.0;
+                td.tunnel_length = qRound(qAbs(td.tunnel_endMil - td.tunnel_startMil) * 1000.0);
+            }
             // 各工作通道数据量质检（此时 StopSave 已完成，统计已留存）
             QString remark = buildChannelSizeRemark();
-            if (m_idx >= 0 && m_idx < static_cast<int>(m_tunnelAlarm.size()) && !m_tunnelAlarm[m_idx].isEmpty())
+            QStringList mileageNotes;
+            const std::vector<int> remarkIndices = m_autoGroupIndices.empty()
+                                                       ? std::vector<int>{m_idx} : m_autoGroupIndices;
+            for (int tunnelIdx : remarkIndices)
             {
-                QString mileageNote = QStringLiteral("里程提示：") + m_tunnelAlarm[m_idx];
+                if (tunnelIdx >= 0 && tunnelIdx < static_cast<int>(m_tunnelAlarm.size()) && !m_tunnelAlarm[tunnelIdx].isEmpty())
+                    mileageNotes << (gtunnel_ledger_struct.at(tunnelIdx).tunnelNumber + QStringLiteral("：") + m_tunnelAlarm[tunnelIdx]);
+            }
+            if (!mileageNotes.isEmpty())
+            {
+                QString mileageNote = QStringLiteral("里程提示：") + mileageNotes.join(QStringLiteral("；"));
                 mileageNote.replace(QLatin1Char(','), QStringLiteral("，"));
                 mileageNote.replace(QLatin1Char('"'), QLatin1Char('\''));
                 mileageNote.replace(QLatin1Char('\r'), QLatin1Char(' '));
@@ -3026,7 +3069,7 @@ bool TunnelDetection::writeCsv()
                 remark += QStringLiteral("；") + mileageNote;
             }
             oneStream << td.ixh << "," << td.object_type << "," << td.bureau_name << "," << td.division_name << "," << td.lineName << "," << td.lineLevel << ","
-                      << td.section_name << "," << td.tunnelNumber << "," << td.tunnelName << "," << td.tunnelCode << "," << td.tunnelXingbie << ","
+                      << td.section_name << "," << tunnelNumber << "," << tunnelName << "," << td.tunnelCode << "," << td.tunnelXingbie << ","
                       << td.tunnelType << "," << QString::number(td.tunnel_startMil, 'f', 3) << "," << QString::number(td.tunnel_centreMil, 'f', 3) << ","
                       << QString::number(td.tunnel_endMil, 'f', 3) << "," << td.tunnel_length << "," << td.object_height << "," << td.equipment_name << "," << td.person_name << ","
                       << g_program_setInfor.CameraTotalNumber << "," << g_program_setInfor.ViewTotalNumber << "," << g_program_setInfor.CameraNumber << ","
@@ -3356,10 +3399,11 @@ void TunnelDetection::timerUpDateAutoModeprogress()
                 if (save_start_flag == true && !manualBusy)
                 {
                     m_idx = i;
-                    get_active_camera(td);
+                    if (!prepareAutoTunnelGroup(i)) return;
                     qDebug() << "gyk:" << QString::number(m_dmil, 'f', 3) << "startMil:" << QString::number(td.tunnel_startMil, 'f', 3) << "juli:" << dmil_s1;
                     if (!auto_start_acq_slots(i)) return;
-                    setAutoMilCell(td.ixh - 1, icow_table_smil, m_dmil);
+                    for (int tunnelIdx : m_autoGroupIndices)
+                        setAutoMilCell(gtunnel_ledger_struct.at(tunnelIdx).ixh - 1, icow_table_smil, m_dmil);
                     save_start_flag = false;
                     save_stop_flag = true;
                 }
@@ -3374,12 +3418,13 @@ void TunnelDetection::timerUpDateAutoModeprogress()
                 if (save_start_flag == true && !manualBusy) // 假意味着正在存储
                 {
                     m_idx = i;
-                    get_active_camera(td);
+                    if (!prepareAutoTunnelGroup(i)) return;
                     qDebug() << "startMil:" << QString::number(td.tunnel_startMil, 'f', 3) << "gyk:" << QString::number(m_dmil, 'f', 3) << "endMil:" << QString::number(td.tunnel_endMil, 'f', 3);
                     if (!auto_start_acq_slots(i)) return;
                     save_start_flag = false;
                     save_stop_flag = true;
-                    setAutoMilCell(td.ixh - 1, icow_table_smil, m_dmil);
+                    for (int tunnelIdx : m_autoGroupIndices)
+                        setAutoMilCell(gtunnel_ledger_struct.at(tunnelIdx).ixh - 1, icow_table_smil, m_dmil);
                 }
             }
             // 出口判断
@@ -3394,13 +3439,16 @@ void TunnelDetection::timerUpDateAutoModeprogress()
                 {
                     // 停止存储
                     qDebug() << "endMil:" << QString::number(td.tunnel_endMil, 'f', 3) << "gyk:" << QString::number(m_dmil, 'f', 3) << "juli:" << dmil_e1;
-                    save_stop_flag = false;
-                    auto_stop_acq_slots(i);
-                    setAutoMilCell(td.ixh - 1, icow_table_emil, m_dmil, true);
-                    renew_active_camera();
-                    select_tunnel_flag = true; // 允许再次查找隧道
-                    save_start_flag = true;
-                    myflg = true;
+                    if (isAutoTunnelGroupLast(i))
+                    {
+                        save_stop_flag = false;
+                        finishAutoTunnelGroup(i, m_dmil);
+                    }
+                    else
+                    {
+                        qInfo() << "Keep automatic recording running between adjacent tunnels:"
+                                << td.tunnelNumber << td.tunnelName;
+                    }
                 }
             }
         }
@@ -3443,10 +3491,11 @@ void TunnelDetection::timerUpDateAutoModeprogress()
                 if (save_start_flag == true && !manualBusy)
                 {
                     m_idx = i;
-                    get_active_camera(td);
+                    if (!prepareAutoTunnelGroup(i)) return;
                     qDebug() << "gyk:" << QString::number(m_dmil, 'f', 3) << "startMil:" << QString::number(td.tunnel_endMil, 'f', 3) << "juli:" << dmil_s1;
                     if (!auto_start_acq_slots(i)) return;
-                    setAutoMilCell(td.ixh - 1, icow_table_smil, m_dmil);
+                    for (int tunnelIdx : m_autoGroupIndices)
+                        setAutoMilCell(gtunnel_ledger_struct.at(tunnelIdx).ixh - 1, icow_table_smil, m_dmil);
                     save_start_flag = false;
                     save_stop_flag = true;
                 }
@@ -3461,12 +3510,13 @@ void TunnelDetection::timerUpDateAutoModeprogress()
                 if (save_start_flag == true && !manualBusy) // 假意味着正在存储
                 {
                     m_idx = i;
-                    get_active_camera(td);
+                    if (!prepareAutoTunnelGroup(i)) return;
                     qDebug() << "endMil:" << QString::number(td.tunnel_endMil, 'f', 3) << "gyk:" << QString::number(m_dmil, 'f', 3) << "startMil:" << QString::number(td.tunnel_startMil, 'f', 3);
                     if (!auto_start_acq_slots(i)) return;
                     save_start_flag = false;
                     save_stop_flag = true;
-                    setAutoMilCell(td.ixh - 1, icow_table_smil, m_dmil);
+                    for (int tunnelIdx : m_autoGroupIndices)
+                        setAutoMilCell(gtunnel_ledger_struct.at(tunnelIdx).ixh - 1, icow_table_smil, m_dmil);
                 }
             }
             // 出口判断
@@ -3478,13 +3528,16 @@ void TunnelDetection::timerUpDateAutoModeprogress()
                 {
                     // 停止存储
                     qDebug() << "tunnel_startMil:" << QString::number(td.tunnel_startMil, 'f', 3) << "gyk:" << QString::number(m_dmil, 'f', 3) << "juli:" << dmil_e1;
-                    save_stop_flag = false;
-                    auto_stop_acq_slots(i);
-                    setAutoMilCell(td.ixh - 1, icow_table_emil, m_dmil, true);
-                    renew_active_camera();
-                    select_tunnel_flag = true; // 允许再次查找隧道
-                    save_start_flag = true;
-                    myflg = true;
+                    if (isAutoTunnelGroupLast(i))
+                    {
+                        save_stop_flag = false;
+                        finishAutoTunnelGroup(i, m_dmil);
+                    }
+                    else
+                    {
+                        qInfo() << "Keep automatic recording running between adjacent tunnels:"
+                                << td.tunnelNumber << td.tunnelName;
+                    }
                 }
             }
         }
@@ -3761,6 +3814,112 @@ void TunnelDetection::dealjuli()
         }
     }
 }
+// 根据相邻隧道的录制窗口是否重叠，建立一次连续录制组。
+// 两个窗口重叠的条件为：隧道净间隔 < rukouThreshold + chukouThreshold。
+bool TunnelDetection::prepareAutoTunnelGroup(int firstIdx)
+{
+    m_autoGroupIndices.clear();
+    m_autoGroupNumbers.clear();
+    m_autoGroupNames.clear();
+    if (firstIdx < 0 || firstIdx >= static_cast<int>(gtunnel_ledger_struct.size()))
+        return false;
+
+    const bool increasing = (m_strMilDir == QStringLiteral("增加"));
+    const int step = increasing ? 1 : -1;
+    const double mergeDistanceKm =
+        (static_cast<double>(g_program_setInfor.rukouThreshold) +
+         static_cast<double>(g_program_setInfor.chukouThreshold)) / 1000.0;
+
+    m_autoGroupIndices.push_back(firstIdx);
+    while (true)
+    {
+        const int currentIdx = m_autoGroupIndices.back();
+        const int nextIdx = currentIdx + step;
+        if (nextIdx < 0 || nextIdx >= static_cast<int>(gtunnel_ledger_struct.size()))
+            break;
+
+        const tunnel_data_struct& current = gtunnel_ledger_struct.at(currentIdx);
+        const tunnel_data_struct& next = gtunnel_ledger_struct.at(nextIdx);
+        if (current.object_type.trimmed() != QStringLiteral("隧道") ||
+            next.object_type.trimmed() != QStringLiteral("隧道"))
+            break;
+        const double gapKm = increasing
+                                 ? (next.tunnel_startMil - current.tunnel_endMil)
+                                 : (current.tunnel_startMil - next.tunnel_endMil);
+        // 用米比较并留极小浮点容差，避免理论上恰好80m被浮点误差算成79.999...m。
+        const double gapMeters = gapKm * 1000.0;
+        const double mergeDistanceMeters = mergeDistanceKm * 1000.0;
+        if (gapMeters >= mergeDistanceMeters - 1e-6)
+            break; // 等于阈值时不合并；只有严格小于两个提前量之和才合并。
+        m_autoGroupIndices.push_back(nextIdx);
+    }
+
+    // 合并组内相机取并集，确保相邻隧道工作相机配置不同时也不会漏采。
+    QStringList numbers;
+    QStringList names;
+    std::vector<bool> unionWork(static_cast<size_t>(g_program_setInfor.CameraNumber), false);
+    bool allResolved = true;
+    bool anyConfiguredCamera = false;
+    bool allCameraNamesValid = true;
+    for (int tunnelIdx : m_autoGroupIndices)
+    {
+        const tunnel_data_struct& td = gtunnel_ledger_struct.at(tunnelIdx);
+        numbers << td.tunnelNumber;
+        names << td.tunnelName;
+        get_active_camera(td);
+        allResolved = allResolved && m_mapResolved;
+        anyConfiguredCamera = anyConfiguredCamera || m_mapAnyOn;
+        allCameraNamesValid = allCameraNamesValid && m_mapNameParseOk;
+        for (int camera = 0; camera < g_program_setInfor.CameraNumber; ++camera)
+            if (g_cameraInfor[camera].isWork == 1)
+                unionWork[static_cast<size_t>(camera)] = true;
+    }
+    renew_active_camera();
+    for (int camera = 0; camera < g_program_setInfor.CameraNumber; ++camera)
+        g_cameraInfor[camera].isWork = unionWork[static_cast<size_t>(camera)] ? 1 : 0;
+
+    m_mapResolved = allResolved;
+    m_mapAnyOn = anyConfiguredCamera;
+    m_mapNameParseOk = allCameraNamesValid;
+    m_autoGroupNumbers = numbers.join(QStringLiteral("-"));
+    m_autoGroupNames = names.join(QStringLiteral("-"));
+    m_idx = firstIdx;
+    qInfo() << "Automatic tunnel recording group size:" << m_autoGroupIndices.size()
+            << m_autoGroupNumbers << m_autoGroupNames
+            << "merge distance(m):" << mergeDistanceKm * 1000.0;
+    return true;
+}
+
+bool TunnelDetection::isAutoTunnelGroupLast(int tunnelIdx) const
+{
+    return m_autoGroupIndices.empty() || m_autoGroupIndices.back() == tunnelIdx;
+}
+
+void TunnelDetection::finishAutoTunnelGroup(int endTunnelIdx, double endMileage)
+{
+    const std::vector<int> group = m_autoGroupIndices;
+    if (m_autoSaving)
+        auto_stop_acq_slots(group.empty() ? m_idx : group.front(), true);
+
+    for (int tunnelIdx : group)
+    {
+        if (tunnelIdx >= 0 && tunnelIdx < static_cast<int>(gtunnel_ledger_struct.size()))
+            setAutoMilCell(gtunnel_ledger_struct.at(tunnelIdx).ixh - 1, icow_table_emil, endMileage, false);
+    }
+    if (group.empty() && endTunnelIdx >= 0 && endTunnelIdx < static_cast<int>(gtunnel_ledger_struct.size()))
+        setAutoMilCell(gtunnel_ledger_struct.at(endTunnelIdx).ixh - 1, icow_table_emil, endMileage, false);
+
+    renew_active_camera();
+    m_autoSkipCurrent = false;
+    m_autoGroupIndices.clear();
+    m_autoGroupNumbers.clear();
+    m_autoGroupNames.clear();
+    select_tunnel_flag = true;
+    save_start_flag = true;
+    save_stop_flag = false;
+    myflg = true;
+}
+
 bool TunnelDetection::auto_start_acq_slots(int idx)
 {
     m_idx = idx;
@@ -3778,16 +3937,20 @@ bool TunnelDetection::auto_start_acq_slots(int idx)
     {
         m_autoSaving = false;
         m_autoSkipCurrent = true;
-        if (idx >= 0 && idx < static_cast<int>(m_tunnelHandled.size())) m_tunnelHandled[idx] = 1;
-        statusbar->showMessage(QStringLiteral("隧道 %1 %2：本机无工作相机（由另一台电脑采集），本机跳过，自动模式继续")
-                                   .arg(td.tunnelNumber, td.tunnelName));
+        for (int tunnelIdx : m_autoGroupIndices)
+            if (tunnelIdx >= 0 && tunnelIdx < static_cast<int>(m_tunnelHandled.size())) m_tunnelHandled[tunnelIdx] = 1;
+        const QString skippedName = m_autoGroupNames.isEmpty() ? td.tunnelName : m_autoGroupNames;
+        statusbar->showMessage(QStringLiteral("隧道 %1：本机无工作相机（由另一台电脑采集），本机跳过，自动模式继续")
+                                   .arg(skippedName));
         qInfo() << "Automatic acquisition skipped on this machine (no local work camera):"
                 << td.tunnelNumber << td.tunnelName;
         return true;
     }
 
     m_autoSkipCurrent = false;
-    if (!startSaveImage(td.tunnelNumber, td.tunnelName))
+    const QString saveNumber = m_autoGroupNumbers.isEmpty() ? td.tunnelNumber : m_autoGroupNumbers;
+    const QString saveName = m_autoGroupNames.isEmpty() ? td.tunnelName : m_autoGroupNames;
+    if (!startSaveImage(saveNumber, saveName))
     {
         failAutomaticAcquisition(idx, statusbar->currentMessage());
         return false;
@@ -3795,7 +3958,8 @@ bool TunnelDetection::auto_start_acq_slots(int idx)
     m_autoSaving = true;
     m_autoStartMil = currentMileage();
     m_autoStartResync = m_gykResyncTotal;
-    if (idx >= 0 && idx < static_cast<int>(m_tunnelHandled.size())) m_tunnelHandled[idx] = 1;
+    for (int tunnelIdx : m_autoGroupIndices)
+        if (tunnelIdx >= 0 && tunnelIdx < static_cast<int>(m_tunnelHandled.size())) m_tunnelHandled[tunnelIdx] = 1;
     return true;
 }
 void TunnelDetection::failAutomaticAcquisition(int tunnelIndex, const QString& error)
@@ -3804,6 +3968,9 @@ void TunnelDetection::failAutomaticAcquisition(int tunnelIndex, const QString& e
     stopSaveImage();
     m_autoSaving = false;
     m_autoSkipCurrent = false;
+    m_autoGroupIndices.clear();
+    m_autoGroupNumbers.clear();
+    m_autoGroupNames.clear();
     m_exposureSessionAutomatic = false;
     updateAcqActionStates();
     save_start_flag = true;
@@ -3830,8 +3997,21 @@ void TunnelDetection::auto_stop_acq_slots(int idx, bool checkCoverage)
         return;
     }
     // 先对比实际存储里程范围与台账隧道范围（必须在写台账行之前，提示会写入“数据备注”）
+    if (!m_autoGroupIndices.empty())
+        m_idx = m_autoGroupIndices.front(); // 合并台账以组内第一座隧道为主，避免表格选择改变记录归属。
     if (checkCoverage)
-        evaluateCoverage(idx, m_autoStartMil, currentMileage(), m_autoStartResync);
+    {
+        const double endMil = currentMileage();
+        if (!m_autoGroupIndices.empty())
+        {
+            for (int tunnelIdx : m_autoGroupIndices)
+                evaluateCoverage(tunnelIdx, m_autoStartMil, endMil, m_autoStartResync);
+        }
+        else
+        {
+            evaluateCoverage(idx, m_autoStartMil, endMil, m_autoStartResync);
+        }
+    }
     stopSaveImage();
 
     // 写一行csv
