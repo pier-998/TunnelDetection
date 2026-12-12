@@ -4,6 +4,7 @@
 #include <QApplication>
 #include <QCloseEvent>
 #include <QIcon>
+#include <QToolButton>
 #include "ModernStyle.h"
 #include "CameraUiHelper.h"
 #include <QPalette>
@@ -67,12 +68,37 @@ TunnelDetection::TunnelDetection(QWidget* parent)
 {
     ui->setupUi(this);
 
-    setWindowTitle(QStringLiteral("隧道图像采集程序V2.11"));
+    setWindowTitle(QStringLiteral("隧道图像采集程序V2.12"));
     setWindowIcon(QIcon(":/images/app.png"));
     setStyleSheet(ModernStyle::sheet() + QStringLiteral(R"QSS(
-QMainWindow#TunnelDetection QToolBar { background: #F8FAFC; }
+QMainWindow#TunnelDetection QToolBar {
+    background: #F8FAFC;
+    spacing: 4px;
+    padding: 2px 6px;
+    border: none;
+}
+QMainWindow#TunnelDetection QToolBar QToolButton {
+    min-width: 88px;
+    max-width: 88px;
+    min-height: 84px;
+    max-height: 84px;
+    padding: 2px 3px 1px 3px;
+    margin: 0px;
+    border: 1px solid transparent;
+    border-radius: 8px;
+}
 QMainWindow#TunnelDetection QToolButton:hover { background: #EAF1F7; border-color: #CBD5E1; }
 QMainWindow#TunnelDetection QToolButton:pressed { background: #CBD5E1; }
+QWidget#cameraStatusBox {
+    background: #F8FAFC;
+    border: 1px solid #DCE4EE;
+    border-radius: 7px;
+}
+QLabel#camTitle {
+    color: #1E293B;
+    font-weight: 600;
+    padding: 0px 3px;
+}
 QGroupBox#mainInfoCard { background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 10px; margin-top: 0px; padding-top: 0px; }
 QLabel#mainInfoTitle { color: #0F172A; background: #F1F5F9; border-radius: 6px; padding: 3px 10px; font-weight: bold; }
 QRadioButton[mainChoice="true"] { background: #FFFFFF; border: 1px solid #CBD5E1; border-radius: 8px; padding: 3px 8px; color: #334155; }
@@ -156,52 +182,58 @@ QTableWidget#tableWidget::item:selected { background-color: #DBEAFE; color: #0F1
     upupLayout->setContentsMargins(1, 1, 1, 1);  // 对话框左右边距10
     upupLayout->setSpacing(1); // 上下边距
 
-    // 上边是Hlayout,分4段，看相机数量
+    // 顶部相机状态：每台相机的名称、连接状态、存储状态放在同一个卡片内。
+    // 卡片等比例分配宽度，避免各状态标签彼此粘连。
     QHBoxLayout *upLayout = new QHBoxLayout();
-    upLayout->setContentsMargins(1, 1, 1, 1);  // 对话框左右边距10
-    upLayout->setSpacing(1); // 上下边距
+    upLayout->setContentsMargins(4, 2, 4, 2);
+    upLayout->setSpacing(8);
 
     for (int i = 0; i < g_program_setInfor.CameraNumber; i++)
     {
-        QGridLayout *Layout_cam = new QGridLayout();
-        Layout_cam->setContentsMargins(1, 0, 1, 0); // 左右边距1，上下边距0
-        Layout_cam->setSpacing(2); // 控件间距
+        QWidget *cameraStatusBox = new QWidget(this);
+        cameraStatusBox->setObjectName("cameraStatusBox");
+        cameraStatusBox->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        cameraStatusBox->setMinimumHeight(32);
 
-        // 相机名称
-        QString strshow = QStringLiteral("相机：");
-        int CPos = g_cameraInfor[i].Name.indexOf('C', 0);
-        QString strCameraNameSN = g_cameraInfor[i].Name.mid(0, CPos);
-        strshow += strCameraNameSN;
+        QHBoxLayout *cameraStatusLayout = new QHBoxLayout(cameraStatusBox);
+        cameraStatusLayout->setContentsMargins(7, 3, 7, 3);
+        cameraStatusLayout->setSpacing(6);
 
-        QLabel *label_cn = new QLabel(CameraUiHelper::displayName(g_cameraInfor[i].Name));
+        QLabel *label_cn = new QLabel(CameraUiHelper::displayName(g_cameraInfor[i].Name), cameraStatusBox);
         label_cn->setToolTip(g_cameraInfor[i].Name);
-        Label_camName[i] = new QLabel;
-        Layout_cam->addWidget(label_cn, 0, 0);
-        //	Layout_cam->addWidget(Label_camName[i], 0, 1);
         label_cn->setObjectName("camTitle");
         label_cn->setAlignment(Qt::AlignCenter);
+        label_cn->setMinimumWidth(82);
         label_cn->setMaximumHeight(22);
+
+        // 保留原有相机名称缓存成员，避免影响其他代码路径。
+        int CPos = g_cameraInfor[i].Name.indexOf('C', 0);
+        QString strCameraNameSN = g_cameraInfor[i].Name.mid(0, CPos);
+        Label_camName[i] = new QLabel(cameraStatusBox);
         Label_camName[i]->setAlignment(Qt::AlignCenter);
         Label_camName[i]->setText(strCameraNameSN);
         Label_camName[i]->setMaximumHeight(22);
 
-        // 是否连接
-        label_isConnect[i] = new QLabel(QStringLiteral("未连接"));
-        Layout_cam->addWidget(label_isConnect[i], 0, 2);
+        // 连接状态
+        label_isConnect[i] = new QLabel(QStringLiteral("未连接"), cameraStatusBox);
         label_isConnect[i]->setAlignment(Qt::AlignCenter);
         label_isConnect[i]->setObjectName("statusChip");
-        ModernStyle::setChip(label_isConnect[i], QStringLiteral("未连接"), "warn");
+        label_isConnect[i]->setMinimumWidth(72);
         label_isConnect[i]->setMaximumHeight(22);
+        ModernStyle::setChip(label_isConnect[i], QStringLiteral("未连接"), "warn");
 
-        // 是否存储
-        label_isSave[i] = new QLabel(QStringLiteral("未存储"));
-        Layout_cam->addWidget(label_isSave[i], 0, 3);
+        // 存储状态
+        label_isSave[i] = new QLabel(QStringLiteral("未存储"), cameraStatusBox);
         label_isSave[i]->setAlignment(Qt::AlignCenter);
         label_isSave[i]->setObjectName("statusChip");
-        ModernStyle::setChip(label_isSave[i], QStringLiteral("未存储"), "idle");
+        label_isSave[i]->setMinimumWidth(72);
         label_isSave[i]->setMaximumHeight(22);
+        ModernStyle::setChip(label_isSave[i], QStringLiteral("未存储"), "idle");
 
-        upLayout->addLayout(Layout_cam);
+        cameraStatusLayout->addWidget(label_cn, 2);
+        cameraStatusLayout->addWidget(label_isConnect[i], 1);
+        cameraStatusLayout->addWidget(label_isSave[i], 1);
+        upLayout->addWidget(cameraStatusBox, 1);
     }
 
     fullLayout->addLayout(upLayout, 0);     // stretch=0，不拉伸
@@ -749,7 +781,7 @@ QTableWidget#tableWidget::item:selected { background-color: #DBEAFE; color: #0F1
     // 设置照明（防水盖）开闭
     pSetLightDlg = NULL;
     pSetLightDlg = new QSetLightDlg(m_milDirect, this);
-    pSetLightDlg->setWindowTitle(QStringLiteral("设置照明（防水盖）开闭"));
+    pSetLightDlg->setWindowTitle(QStringLiteral("设置照明-防水盖开闭"));
 
     // 设置程序参数对话框
     pSetParaDlg = NULL;
@@ -1199,7 +1231,7 @@ void TunnelDetection::createActions()
     connect(cameraAction, SIGNAL(triggered()), this, SLOT(cameraActionSlot()));
 
     // 2.2照明配置
-    lightAction = new QAction(QIcon(":/images/zhaoming.png"), QStringLiteral("&照明（防水盖）"), this);
+    lightAction = new QAction(QIcon(":/images/zhaoming.png"), QStringLiteral("&照明-防水盖"), this);
     connect(lightAction, SIGNAL(triggered()), this, SLOT(lightActionSlot()));
 
     // 2.3限界配置
@@ -1295,37 +1327,33 @@ void TunnelDetection::createMenus()
 }
 void TunnelDetection::createToolbars()
 {
-    //ui->menubar->hide();
-    // 加载菜单
-    loadToolBar = addToolBar(QStringLiteral("设置")); //
-    loadToolBar->setMovable(false);                   // 设置工具栏不可移动
-    loadToolBar->setIconSize(QSize(64, 64));          // 设置图标大小
+    // 使用一个统一工具栏，避免多个工具栏之间出现不一致的空白间隔。
+    // 保留原有成员指针别名，兼容工程中可能存在的其他引用。
+    loadToolBar = addToolBar(QStringLiteral("主工具栏"));
+    moduleToolBar = loadToolBar;
+    systemToolBar = loadToolBar;
+
+    loadToolBar->setMovable(false);
+    loadToolBar->setFloatable(false);
+    loadToolBar->setIconSize(QSize(56, 56));
+    loadToolBar->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+
     loadToolBar->addAction(loadTunnelAction);
+    loadToolBar->addAction(setMileageAction);
+    loadToolBar->addAction(cameraAction);
+    loadToolBar->addAction(lightAction);
+    loadToolBar->addAction(autoModelAction);
+    loadToolBar->addAction(stopAutoModelAction);
+    loadToolBar->addAction(startAcqAction);
+    loadToolBar->addAction(stopAcqAction);
 
-    // 设置菜单
-    moduleToolBar = addToolBar(QStringLiteral("设置")); //
-    moduleToolBar->setMovable(false);                   // 设置工具栏不可移动
-    moduleToolBar->setIconSize(QSize(64, 64));          // 设置图标大小
-    moduleToolBar->addAction(setMileageAction);
-    moduleToolBar->addAction(cameraAction);
-    moduleToolBar->addAction(lightAction);
-
-    // 系统菜单
-    systemToolBar = addToolBar(QStringLiteral("系统")); //
-    systemToolBar->setMovable(false);                   // 设置工具栏不可移动
-    systemToolBar->setIconSize(QSize(64, 64));          // 设置图标大小
-    systemToolBar->addAction(autoModelAction);
-    systemToolBar->addAction(stopAutoModelAction);
-    //	systemToolBar->addAction(connectAction);
-    //	systemToolBar->addAction(disConnectAction);
-    systemToolBar->addAction(startAcqAction);
-    systemToolBar->addAction(stopAcqAction);
-
-    // 工具栏：图标下方显示文字
-    for (QToolBar *tb : {loadToolBar, moduleToolBar, systemToolBar})
+    // 所有按钮统一尺寸，使图标、文字和按钮间距整齐一致。
+    for (QToolButton *button : loadToolBar->findChildren<QToolButton *>())
     {
-        tb->setIconSize(QSize(48, 48));
-        tb->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+        button->setFixedSize(90, 88);
+        button->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+        button->setIconSize(QSize(76, 76));
+        button->setAutoRaise(true);
     }
 }
 void TunnelDetection::createStatusBar()
