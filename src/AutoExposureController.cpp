@@ -30,6 +30,7 @@ void AutoExposureController::configure(double minBrightness, double maxBrightnes
 void AutoExposureController::reset()
 {
 	integral_error_ = 0.0;
+	dark_count_ = release_count_ = 0;
 }
 
 double AutoExposureController::clamp(double value, double min_val, double max_val)
@@ -117,23 +118,39 @@ AutoExposureAdjustment AutoExposureController::adjust(const unsigned char* image
 	if (minExposure <= 0.0 || maxExposure < minExposure || maxGain < minGain ||
 		currentExposure <= 0.0 || !std::isfinite(currentExposure) || !std::isfinite(currentGain))
 	{
+		reset();
 		return result;
 	}
 
 	result.brightness = measureBrightness(image, image_height, image_width, channels);
 	if (result.brightness < 0.0)
-		return result;
-	result.valid = true;
-
-	if (result.brightness >= min_brightness_ && result.brightness <= max_brightness_)
 	{
-		// 落入本通道的可接受范围后保持相机参数，并逐步释放积分。
-		integral_error_ *= 0.5;
+		reset();
 		return result;
 	}
+	result.valid = true;
 
-	const double boundary = result.brightness < min_brightness_
-		? min_brightness_ : max_brightness_;
+	// 由现有亮度区间推导回落点。默认 60~120，增益从 80 以上回落，
+	// 曝光从 90 以上回落。保留与补光门限的间隔，减少来回振荡。
+	const double span = max_brightness_ - min_brightness_;
+	const double gainBoundary = min_brightness_ + span / 3.0;
+	const double exposureBoundary = min_brightness_ + span / 2.0;
+	const bool hasGain = currentGain > minGain + 0.0001;
+	const double releaseBoundary = hasGain ? gainBoundary : exposureBoundary;
+	const bool dark = result.brightness < min_brightness_;
+	const bool bright = result.brightness > max_brightness_;
+	const bool release = !bright && result.brightness > releaseBoundary;
+	dark_count_ = dark ? std::min(6, dark_count_ + 1) : 0;
+	release_count_ = release ? std::min(3, release_count_ + 1) : 0;
+
+	// 过亮立即处理。短暂阴影不补光，区间内稳定偏亮才慢慢回落。
+	if (!bright && dark_count_ < 3 && release_count_ < 3)
+	{
+		integral_error_ = 0.0;
+		return result;
+	}
+	const double boundary = dark ? min_brightness_ :
+		(bright ? max_brightness_ : releaseBoundary);
 	const double error = boundary - result.brightness;
 	const double rangeCenter = (min_brightness_ + max_brightness_) * 0.5;
 	const double relativeError = error / std::max(1.0, rangeCenter);
@@ -141,7 +158,10 @@ AutoExposureAdjustment AutoExposureController::adjust(const unsigned char* image
 		integral_error_ = 0.0;
 	integral_error_ = clamp(integral_error_ + relativeError, -1.0, 1.0);
 	double factor = 1.0 + kp_ * relativeError + ki_ * integral_error_;
-	factor = clamp(factor, 1.0 - max_step_ratio_, 1.0 + max_step_ratio_);
+	// 暗场补偿最多 5%，区间内回落最多 3%，始终服从配置的步长上限。
+	const double step = dark ? std::min(0.05, max_step_ratio_) :
+		(release ? std::min(0.03, max_step_ratio_) : max_step_ratio_);
+	factor = clamp(factor, 1.0 - step, 1.0 + step);
 
 	double newExposure = currentExposure;
 	double newGain = currentGain;
@@ -151,7 +171,8 @@ AutoExposureAdjustment AutoExposureController::adjust(const unsigned char* image
 		newExposure = clamp(currentExposure * factor, minExposure, maxExposure);
 		const double exposureFactor = newExposure / currentExposure;
 		const double residual = factor / exposureFactor;
-		if (residual > 1.000001)
+		// 连续六次偏暗后才允许增益补偿。
+		if (dark_count_ >= 6 && residual > 1.000001)
 			newGain = clamp(currentGain + 20.0 * std::log10(residual), minGain, maxGain);
 	}
 	else
@@ -160,7 +181,7 @@ AutoExposureAdjustment AutoExposureController::adjust(const unsigned char* image
 		newGain = clamp(currentGain + 20.0 * std::log10(factor), minGain, maxGain);
 		const double gainFactor = std::pow(10.0, (newGain - currentGain) / 20.0);
 		const double residual = factor / gainFactor;
-		if (residual < 0.999999)
+		if (residual < 0.999999 && (!release || result.brightness > exposureBoundary))
 			newExposure = clamp(currentExposure * residual, minExposure, maxExposure);
 	}
 

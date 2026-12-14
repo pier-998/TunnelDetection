@@ -191,8 +191,8 @@ typedef struct CAMERAINFORSTRUCT
         isColorCamera = 0;  // 默认是黑白相机
         isWork = 1;
 
-        AutoBrightnessMin = 75.0;
-        AutoBrightnessMax = 175.0;
+        AutoBrightnessMin = 60.0;
+        AutoBrightnessMax = 120.0;
         AutoBrightnessMaxStepRatio = 0.08;
         AutoBrightnessTrimPercent = 5.0;
         AutoBrightnessInterval = 1;

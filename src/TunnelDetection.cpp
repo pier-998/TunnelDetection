@@ -101,11 +101,10 @@ QLabel#camTitle {
 }
 QGroupBox#mainInfoCard { background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 10px; margin-top: 0px; padding-top: 0px; }
 QLabel#mainInfoTitle { color: #0F172A; background: #F1F5F9; border-radius: 6px; padding: 3px 10px; font-weight: bold; }
-QRadioButton[mainChoice="true"] { background: #FFFFFF; border: 1px solid #CBD5E1; border-radius: 8px; padding: 3px 8px; color: #334155; }
-QRadioButton[mainChoice="true"]::indicator { width: 0px; height: 0px; border: none; }
-QRadioButton[mainChoice="true"]:checked { background: #CBD5E1; color: #0F172A; }
-QRadioButton[mainChoice="true"]:hover { border-color: #94A3B8; }
-QRadioButton[mainChoice="true"]:disabled { color: #94A3B8; }
+QPushButton[mainChoice="true"] { background: #FFFFFF; border: 1px solid #CBD5E1; border-radius: 8px; padding: 3px 8px; text-align: center; color: #334155; }
+QPushButton[mainChoice="true"]:checked { background: #CBD5E1; color: #0F172A; }
+QPushButton[mainChoice="true"]:hover { border-color: #94A3B8; }
+QPushButton[mainChoice="true"]:disabled { color: #94A3B8; }
 QLabel[mainMetric="true"] { background: #EAF1F7; color: #0F172A; border: 1px solid #E2E8F0; border-radius: 6px; font-size: 19px; font-weight: bold; padding: 1px 5px; }
 QTableWidget#tableWidget { selection-background-color: #DBEAFE; selection-color: #0F172A; }
 QTableWidget#tableWidget::item:selected { background-color: #DBEAFE; color: #0F172A; }
@@ -202,17 +201,11 @@ QTableWidget#tableWidget::item:selected { background-color: #DBEAFE; color: #0F1
         QLabel *label_cn = new QLabel(CameraUiHelper::displayName(g_cameraInfor[i].Name), cameraStatusBox);
         label_cn->setToolTip(g_cameraInfor[i].Name);
         label_cn->setObjectName("camTitle");
-        label_cn->setAlignment(Qt::AlignCenter);
+        label_cn->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
         label_cn->setMinimumWidth(82);
         label_cn->setMaximumHeight(22);
 
-        // 保留原有相机名称缓存成员，避免影响其他代码路径。
-        int CPos = g_cameraInfor[i].Name.indexOf('C', 0);
-        QString strCameraNameSN = g_cameraInfor[i].Name.mid(0, CPos);
-        Label_camName[i] = new QLabel(cameraStatusBox);
-        Label_camName[i]->setAlignment(Qt::AlignCenter);
-        Label_camName[i]->setText(strCameraNameSN);
-        Label_camName[i]->setMaximumHeight(22);
+        Label_camName[i] = label_cn;
 
         // 连接状态
         label_isConnect[i] = new QLabel(QStringLiteral("未连接"), cameraStatusBox);
@@ -419,12 +412,14 @@ QTableWidget#tableWidget::item:selected { background-color: #DBEAFE; color: #0F1
     ui->lineEdit_decTime->setMinimumWidth(170);
 
     const int screenWidth = mRect.width();
-    int CamLayout_width = qBound(300, screenWidth * 16 / 100, 360); // 下限300，保证行车/位置信息内容显示完整
+    int CamLayout_width = qBound(300, screenWidth * 16 / 100, 360); // 下限300，保证行车信息内容显示完整
     if (g_program_setInfor.ObjectType == QStringLiteral("无砟轨道"))
     {
         CamLayout_width = qBound(300, screenWidth * 23 / 100, 330);
     }
-    m_tableWidget_width = qMax(760, screenWidth - CamLayout_width * 2 - 20);
+    const int positionWidth = CamLayout_width + 20;
+    const int infoCardsWidth = CamLayout_width + positionWidth;
+    m_tableWidget_width = qMax(760, screenWidth - infoCardsWidth - 20);
     init_tableWidget();
 
     QGroupBox *CamLayout1_groupBox = new QGroupBox();
@@ -447,10 +442,26 @@ QTableWidget#tableWidget::item:selected { background-color: #DBEAFE; color: #0F1
 
     // 下.2是位置信息设置
     QGridLayout *CamLayout2 = new QGridLayout();
-    CamLayout2->setContentsMargins(0, 0, 0, 0);
-    CamLayout2->setHorizontalSpacing(10);
-    CamLayout2->setContentsMargins(10, 10, 10, 10);  // 对话框左右边距10
-    CamLayout2->setSpacing(10); // 上下边距
+    CamLayout2->setContentsMargins(15, 10, 15, 10);
+    CamLayout2->setHorizontalSpacing(0);
+    // 仅数值列接收剩余宽度，标签、冒号和单位按内容排布。
+    CamLayout2->setColumnStretch(2, 1);
+    for (QLabel *unit : {ui->label_nmilk, ui->label_spekh}) {
+        unit->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+        unit->setIndent(8);
+    }
+    CamLayout2->setVerticalSpacing(8);
+    CamLayout2->setAlignment(Qt::AlignVCenter);
+
+    // 字段名称随模式更新，冒号独立占列，保持五行对齐。
+    auto addPositionLabel = [CamLayout2](QLabel *label, int row) {
+        label->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+        auto *colon = new QLabel(QStringLiteral("："));
+        colon->setContentsMargins(0, 0, 5, 0);
+        colon->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        CamLayout2->addWidget(label, row, 0);
+        CamLayout2->addWidget(colon, row, 1);
+    };
 
     for (QLabel *metric : {ui->lcdNumber_nmil, ui->lcdNumber_spe})
     {
@@ -460,36 +471,35 @@ QTableWidget#tableWidget::item:selected { background-color: #DBEAFE; color: #0F1
         metric->setText(QStringLiteral("0"));
     }
 
-    CamLayout2->addWidget(ui->label_nmil, 0, 0);
-    CamLayout2->addWidget(ui->lcdNumber_nmil, 0, 1);
-    CamLayout2->addWidget(ui->label_nmilk, 0, 2);
-    ui->lcdNumber_nmil->setMaximumHeight(30);
-    CamLayout2->addWidget(ui->label_spe, 1, 0);
-    CamLayout2->addWidget(ui->lcdNumber_spe, 1, 1);
-    CamLayout2->addWidget(ui->label_spekh, 1, 2);
-    ui->lcdNumber_spe->setMaximumHeight(30);
+    addPositionLabel(ui->label_nmil, 0);
+    CamLayout2->addWidget(ui->lcdNumber_nmil, 0, 2);
+    CamLayout2->addWidget(ui->label_nmilk, 0, 3);
+    addPositionLabel(ui->label_spe, 1);
+    CamLayout2->addWidget(ui->lcdNumber_spe, 1, 2);
+    CamLayout2->addWidget(ui->label_spekh, 1, 3);
 
     // 起止里程
-    QLabel *label_smil = new QLabel(QStringLiteral("起始里程："));
+    QLabel *label_smil = new QLabel(QStringLiteral("起始里程"));
     LineEdit_smil = new QLineEdit;
     LineEdit_smil->setReadOnly(true);
-    label_smil->setAlignment(Qt::AlignRight);
-    CamLayout2->addWidget(label_smil, 2, 0);
-    CamLayout2->addWidget(LineEdit_smil, 2, 1, 1, 2);
-    QLabel *label_emil = new QLabel(QStringLiteral("终止里程："));
+    addPositionLabel(label_smil, 2);
+    CamLayout2->addWidget(LineEdit_smil, 2, 2, 1, 2);
+    QLabel *label_emil = new QLabel(QStringLiteral("终止里程"));
     LineEdit_emil = new QLineEdit;
     LineEdit_emil->setReadOnly(true);
-    label_emil->setAlignment(Qt::AlignRight);
-    CamLayout2->addWidget(label_emil, 3, 0);
-    CamLayout2->addWidget(LineEdit_emil, 3, 1, 1, 2);
+    addPositionLabel(label_emil, 3);
+    CamLayout2->addWidget(LineEdit_emil, 3, 2, 1, 2);
     Mil_over_slots(m_strStartMil, m_strEndMil);
 
-    QLabel *label_cunchu = new QLabel(QStringLiteral("剩余/总量："));
+    QLabel *label_cunchu = new QLabel(QStringLiteral("剩余/总量"));
     LineEdit_cunchu = new QLineEdit;
     LineEdit_cunchu->setReadOnly(true);
-    label_cunchu->setAlignment(Qt::AlignRight);
-    CamLayout2->addWidget(label_cunchu, 4, 0);
-    CamLayout2->addWidget(LineEdit_cunchu, 4, 1, 1, 2);
+    addPositionLabel(label_cunchu, 4);
+    CamLayout2->addWidget(LineEdit_cunchu, 4, 2, 1, 2);
+
+    // 让布局按字体和样式计算行高，五行均分可用高度。
+    for (int row = 0; row < 5; ++row)
+        CamLayout2->setRowStretch(row, 1);
 
     QWidget *actWidget = new QWidget();
 
@@ -503,7 +513,7 @@ QTableWidget#tableWidget::item:selected { background-color: #DBEAFE; color: #0F1
     QGroupBox *CamLayout2_groupBox = new QGroupBox();
     CamLayout2_groupBox->setAlignment(Qt::AlignCenter);
     CamLayout2_groupBox->setObjectName("mainInfoCard");
-    CamLayout2_groupBox->setMinimumWidth(CamLayout_width);
+    CamLayout2_groupBox->setMinimumWidth(positionWidth);
 
     // 用外层布局上下加 stretch 使内部控件整体上下居中
     QVBoxLayout *wrapper2 = new QVBoxLayout();
@@ -522,8 +532,8 @@ QTableWidget#tableWidget::item:selected { background-color: #DBEAFE; color: #0F1
     QHBoxLayout *leftPanelLayout = new QHBoxLayout();
     leftPanelLayout->setContentsMargins(0, 0, 0, 0);
     leftPanelLayout->setSpacing(6);
-    leftPanelLayout->addWidget(CamLayout1_groupBox);
-    leftPanelLayout->addWidget(CamLayout2_groupBox);
+    leftPanelLayout->addWidget(CamLayout1_groupBox, 1);
+    leftPanelLayout->addWidget(CamLayout2_groupBox, 1);
 
     QWidget *leftPanelWidget = new QWidget();
     leftPanelWidget->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
@@ -556,7 +566,7 @@ QTableWidget#tableWidget::item:selected { background-color: #DBEAFE; color: #0F1
     // 表格右键菜单项的信号槽连接
     connect(originDataTableContextMenu, SIGNAL(triggered(QAction *)), this, SLOT(slotMenuClicked(QAction *)));
     connect(ui->tableWidget, SIGNAL(customContextMenuRequested(const QPoint &)), this, SLOT(tableContexMenuRequested(const QPoint &)));
-    downLayout->addWidget(ui->tableWidget);
+    downLayout->addWidget(ui->tableWidget, 1);
     if (g_program_setInfor.ObjectType == QStringLiteral("无砟轨道"))
     {
         ui->tableWidget->hide();
@@ -634,7 +644,7 @@ QTableWidget#tableWidget::item:selected { background-color: #DBEAFE; color: #0F1
         QGroupBox *gd_groupBox = new QGroupBox();
         gd_groupBox->setAlignment(Qt::AlignCenter);
         gd_groupBox->setObjectName("mainInfoCard");
-        const int gdPanelWidth = qBound(400, screenWidth - CamLayout_width * 2 - 36, 650);
+        const int gdPanelWidth = qBound(400, screenWidth - infoCardsWidth - 36, 650);
         gd_groupBox->setMaximumWidth(gdPanelWidth);
         gd_groupBox->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
         gd_groupBox->setAccessibleName(QStringLiteral("无砟轨道小车检测控制"));
@@ -644,7 +654,7 @@ QTableWidget#tableWidget::item:selected { background-color: #DBEAFE; color: #0F1
         gd2Layout->insertWidget(0, gd_groupBox_title, 0, Qt::AlignLeft);
         gd_groupBox->setAttribute(Qt::WA_LayoutUsesWidgetRect);
         gd_groupBox->setLayout(gd2Layout);
-        downLayout->addWidget(gd_groupBox);
+        downLayout->addWidget(gd_groupBox, 1);
     }
 
     // 下.3是限界区域

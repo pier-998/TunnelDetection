@@ -79,7 +79,7 @@
      <string>运行行别：</string>
     </property>
    </widget>
-   <widget class="QRadioButton" name="radioButton_shang">
+   <widget class="QPushButton" name="radioButton_shang">
     <property name="geometry">
      <rect>
       <x>0</x>
@@ -92,7 +92,7 @@
      <string>上行</string>
     </property>
    </widget>
-   <widget class="QRadioButton" name="radioButton_xia">
+   <widget class="QPushButton" name="radioButton_xia">
     <property name="geometry">
      <rect>
       <x>0</x>
@@ -118,7 +118,7 @@
      <string>里程增减：</string>
     </property>
    </widget>
-   <widget class="QRadioButton" name="radioButton_milInc">
+   <widget class="QPushButton" name="radioButton_milInc">
     <property name="geometry">
      <rect>
       <x>0</x>
@@ -128,10 +128,10 @@
      </rect>
     </property>
     <property name="text">
-     <string>增加</string>
+     <string>增大</string>
     </property>
    </widget>
-   <widget class="QRadioButton" name="radioButton_milDec">
+   <widget class="QPushButton" name="radioButton_milDec">
     <property name="geometry">
      <rect>
       <x>0</x>
@@ -157,7 +157,7 @@
      <string>车头朝向：</string>
     </property>
    </widget>
-   <widget class="QRadioButton" name="radioButton_chetouBig">
+   <widget class="QPushButton" name="radioButton_chetouBig">
     <property name="geometry">
      <rect>
       <x>0</x>
@@ -170,7 +170,7 @@
      <string>大里程</string>
     </property>
    </widget>
-   <widget class="QRadioButton" name="radioButton_chetouSmall">
+   <widget class="QPushButton" name="radioButton_chetouSmall">
     <property name="geometry">
      <rect>
       <x>0</x>
@@ -193,7 +193,7 @@
      </rect>
     </property>
     <property name="text">
-     <string>Mileage</string>
+     <string>GYK里程</string>
     </property>
    </widget>
    <widget class="QLabel" name="lcdNumber_nmil">
@@ -229,7 +229,7 @@
      </rect>
     </property>
     <property name="text">
-     <string>Speed</string>
+     <string>GYK速度</string>
     </property>
    </widget>
    <widget class="QLabel" name="lcdNumber_spe">
