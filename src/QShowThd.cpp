@@ -1,5 +1,6 @@
-//#include "stdafx.h"
+﻿//#include "stdafx.h"
 #include "QShowThd.h"
+#include "RuntimeConfig.h"
 #include <QCoreApplication>
 #include <QSaveFile>
 #include <QIODevice>
@@ -33,19 +34,24 @@ QShowThd::~QShowThd()
 	for (int i = 0; i < MAXCAMNUM; ++i)
 		delete[] pDataBuffer[i];
 }
+void QShowThd::configureLimits(int i)
+{
+	m_autoMin[i] = std::clamp(m_camInfor[i].AutoBrightnessMin, 1.0, 253.0);
+	m_autoMax[i] = std::clamp(m_camInfor[i].AutoBrightnessMax,
+		m_autoMin[i] + 1.0, 254.0);
+	m_aeInterval[i] = std::clamp(m_camInfor[i].AutoBrightnessInterval, 1, 30);
+	m_aec[i].configure(m_autoMin[i], m_autoMax[i],
+		m_camInfor[i].AutoBrightnessMaxStepRatio,
+		m_camInfor[i].AutoBrightnessTrimPercent);
+}
+
 void QShowThd::setCamera(ICamera *pDel[], CAMERAINFORSTRUCT camInfor[])
 {
 	for (int i = 0; i < g_program_setInfor.CameraNumber; i++)
 	{
 		m_cam[i] = pDel[i];
 		m_camInfor[i] = camInfor[i];
-		m_autoMin[i] = std::clamp(m_camInfor[i].AutoBrightnessMin, 1.0, 253.0);
-		m_autoMax[i] = std::clamp(m_camInfor[i].AutoBrightnessMax,
-			m_autoMin[i] + 1.0, 254.0);
-		m_aeInterval[i] = std::clamp(m_camInfor[i].AutoBrightnessInterval, 1, 30);
-		m_aec[i].configure(m_autoMin[i], m_autoMax[i],
-			m_camInfor[i].AutoBrightnessMaxStepRatio,
-			m_camInfor[i].AutoBrightnessTrimPercent);
+		configureLimits(i);
 
 		delete[] pDataBuffer[i];
 		pDataBufferSize[i] = MAXFRAME*m_camInfor[i].iSizeFrame;
@@ -98,6 +104,18 @@ void QShowThd::sub_genOrgJpgFun()
 	{
 		std::lock_guard<std::mutex> lockGuard(my_lock_org);
 		std::this_thread::sleep_for(std::chrono::milliseconds(g_program_setInfor.ShowThdTime));
+
+        // 由显示线程在两轮处理之间切换上下限。重新进入自动亮度时从相机回读并限幅。
+        if (m_limitsChanged.exchange(false))
+        {
+            if (m_prevAutoEnabled) leaveAutoBrightnessMode();
+            std::lock_guard<std::mutex> guard(RuntimeConfig::mutex());
+            for (int i = 0; i < g_program_setInfor.CameraNumber; ++i)
+            {
+                RuntimeConfig::Limits::from(g_cameraInfor[i]).apply(m_camInfor[i]);
+                configureLimits(i);
+            }
+        }
 
 		// 模式边沿不依赖图像队列；关闭软件自动亮度时保留最后一次有效曝光/增益。
 		const bool autoEnabled = g_autoBrightnessEnabled.load();
@@ -284,6 +302,7 @@ bool QShowThd::saveAutoExposureConfig(unsigned cameraMask)
 	if (cameraMask == 0)
 		return true;
 
+	std::lock_guard<std::mutex> fileGuard(RuntimeConfig::mutex());
 	const QString configPath = QCoreApplication::applicationDirPath() + QStringLiteral("/Config.xml");
 	TiXmlDocument document(configPath.toLocal8Bit().constData());
 	if (!document.LoadFile())

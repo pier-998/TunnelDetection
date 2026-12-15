@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 
 #include <QObject>
 #include "Globals.h"
@@ -52,6 +52,7 @@ public:
 	void setCamera(ICamera *pDel[], CAMERAINFORSTRUCT camInfor[]);
 	void setCamera(QLabel* plabel[]);
 
+    void reloadCameraLimits() { m_limitsChanged.store(true); }
 	void startThd();
 	void stopThd();
 	void readThd(__int64 readPos = 0, __int64 readH = 0);
@@ -94,6 +95,8 @@ signals:
 	void threadover_Camdat_std(QPixmap picQPixmap,int iChlV);
 
 private:
+    std::atomic<bool> m_limitsChanged{false};
+    void configureLimits(int i);
 	std::mutex m_exposureContextMutex;
 	TunnelExposureContext m_requestedExposureContext;
 	TunnelExposureContext m_activeExposureContext;

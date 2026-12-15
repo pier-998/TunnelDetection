@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 #define MAXCAMNUM 10 // 最大连接相机数量
 #define RouteInfoSize 256
 #define MAXFRAME 16 // 2K128,4K256
@@ -50,6 +50,7 @@ typedef struct program_set_struct
     int UncoverTime;       // 防水盖动作时长
     int ShowThdTime;       // 显示线程刷新周期，默认10ms，可以增加以降低显示所占用的系统资源
     int rukouThreshold;    // GYK里程和检测进口比较时的阈值
+    int AutoCoverGapM = 10000; // 相邻洞口净间隔超过此值才自动关闭防水盖和照明（米）
     int chukouThreshold;   // GYK里程和检测出口比较时的阈值
 
     int GYKPosValue;        // GYK设在车辆的位置，修正GYK里程

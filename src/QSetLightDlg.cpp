@@ -4,6 +4,9 @@
 #include "ModernWidgets.h"
 #include "CameraUiHelper.h"
 #include <limits>
+#include "TunnelAutomation.h"
+#include <QCoreApplication>
+#include <QSettings>
 
 #include <QFrame>
 #include <QGroupBox>
@@ -105,8 +108,10 @@ QSetLightDlg::QSetLightDlg(QMilThd *milDetect, QWidget *parent,
     m_coverTimer->setSingleShot(true);
     m_coverTimer->setTimerType(Qt::PreciseTimer);
     connect(m_coverTimer, &QTimer::timeout, this, &QSetLightDlg::advanceCover);
+    readEquipmentState();
     ensureOutputReady();
-    freshLedStatus();
+    freshLedStatus(); // 照明优先采用板卡回读。启动时不因 ini 发送任何动作。
+    saveEquipmentState();
 }
 
 QSetLightDlg::~QSetLightDlg()
@@ -146,6 +151,7 @@ void QSetLightDlg::showControlError(const QString& action, const QString& error)
                                 .arg(action).arg(g_program_setInfor.Pci1761Num).arg(error);
     setControlStatus(message, "error");
     qWarning().noquote() << message;
+    emit equipmentMessage(message, true);
 }
 
 bool QSetLightDlg::updateOutput(unsigned char setBits, unsigned char clearBits, const QString& action)
@@ -156,16 +162,103 @@ bool QSetLightDlg::updateOutput(unsigned char setBits, unsigned char clearBits, 
     return false;
 }
 
+namespace {
+QString equipmentIniPath()
+{
+    return QCoreApplication::applicationDirPath() + QStringLiteral("/setting/config.ini");
+}
+}
+
+void QSetLightDlg::readEquipmentState()
+{
+    QSettings ini(equipmentIniPath(), QSettings::IniFormat);
+    ini.beginGroup(QStringLiteral("config"));
+    if (ini.value("CoverDevice", -1).toInt() == g_program_setInfor.Pci1761Num) {
+        const QString state = ini.value("CoverState").toString();
+        if (state == QStringLiteral("open")) m_position = 1;
+        if (state == QStringLiteral("closed")) m_position = 0;
+        const int lastMask = ini.value("CameraLightMask", -1).toInt();
+        if (lastMask >= 0) {
+            ui->groupBox_light->setToolTip(QStringLiteral("启动前记录的照明输出为 0x%1，当前指示以板卡回读为准。")
+                .arg(lastMask, 2, 16, QChar('0')));
+        }
+    }
+    ModernWidgets::setPairSelection(ui->pushButton_openGaizi, ui->pushButton_closeGaizi, m_position);
+    ui->groupBox_fangshuigai->setToolTip(QStringLiteral("选中状态表示上次完成的控制指令，实际位置请现场确认。"));
+}
+
+void QSetLightDlg::saveEquipmentState()
+{
+    QSettings ini(equipmentIniPath(), QSettings::IniFormat);
+    ini.beginGroup(QStringLiteral("config"));
+    ini.setValue("CoverDevice", g_program_setInfor.Pci1761Num);
+    const char* state = coverBusy() ? (m_coverOpen ? "opening" : "closing") :
+                        m_position == 1 ? "open" : m_position == 0 ? "closed" : "unknown";
+    ini.setValue("CoverState", QString::fromLatin1(state));
+    ini.setValue("CameraLightMask", m_lightMask); // 仅 PCI-1761 照明位，-1 为未知
+    ini.endGroup();
+    ini.sync();
+    if (ini.status() != QSettings::NoError) {
+        const QString error = QStringLiteral("设备状态未能保存到 setting/config.ini，请检查目录权限。");
+        qWarning().noquote() << error;
+        emit equipmentMessage(error, true);
+    }
+}
+
+bool QSetLightDlg::coverBusy() const
+{
+    return m_coverState == CoverState::Preparing || m_coverState == CoverState::Moving ||
+           m_coverState == CoverState::Settling;
+}
+
+bool QSetLightDlg::closingCover() const
+{
+    return coverBusy() && !m_coverOpen && m_pendingCover != 1;
+}
+
+bool QSetLightDlg::equipmentReady(bool on) const
+{
+    const int mask = AcquisitionControl::lightMask(g_program_setInfor.CameraNumber);
+    return !coverBusy() && m_position == int(on) && (!mask || m_lightMask == (on ? mask : 0));
+}
+
+bool QSetLightDlg::needsShutdown() const
+{
+    const bool lightNeedsOff = AcquisitionControl::lightMask(g_program_setInfor.CameraNumber) && m_lightMask != 0;
+    return lightNeedsOff || (m_pendingCover != 0 && !closingCover() && (coverBusy() || m_position != 0));
+}
+
+void QSetLightDlg::requestAutomatic(bool on, const QString& reason)
+{
+    freshLedStatus();
+    const int mask = AcquisitionControl::lightMask(g_program_setInfor.CameraNumber);
+    const bool changeLight = mask && m_lightMask != (on ? mask : 0);
+    const bool changeCover = coverBusy() ? m_coverOpen != on : m_position != int(on);
+    m_pendingCover = -1; // 后来的目标优先，不允许两次动作同时驱动推杆。
+    if (!changeLight && !changeCover) return;
+    const QString devices = changeLight && changeCover ? QStringLiteral("防水盖和照明") :
+                            changeCover ? QStringLiteral("防水盖") : QStringLiteral("照明");
+    const QString message = reason + (on ? QStringLiteral("，自动打开") : QStringLiteral("，自动关闭")) + devices;
+    qInfo().noquote() << message;
+    emit equipmentMessage(message, false);
+    if (changeLight) setCameraLights(static_cast<unsigned char>(mask), on);
+    if (!changeCover) return;
+    if (coverBusy()) {
+        m_pendingCover = int(on);
+        return;
+    }
+    startCover(on, true);
+}
+
 //////防水盖动作：同一事件线程顺序执行，禁止多个开/关动作交叠。/////////////
 void QSetLightDlg::pushButton_openGaizieSlot() { startCover(true); }
 void QSetLightDlg::pushButton_closeGaiziSlot() { startCover(false); }
 
-void QSetLightDlg::startCover(bool open)
+void QSetLightDlg::startCover(bool open, bool automatic)
 {
-    if (m_coverState == CoverState::Preparing || m_coverState == CoverState::Moving ||
-        m_coverState == CoverState::Settling) return;
+    if (coverBusy()) return;
     const int seconds = g_program_setInfor.UncoverTime;
-    if (seconds <= 0 || seconds > std::numeric_limits<int>::max() / 1000)
+    if (seconds <= 0 || seconds > (std::numeric_limits<int>::max)() / 1000)
     {
         showControlError(QStringLiteral("防水盖动作"), QStringLiteral("Config.xml 的 UncoverTime 必须为有效正整数（秒）"));
         return;
@@ -173,6 +266,9 @@ void QSetLightDlg::startCover(bool open)
     if (!ensureOutputReady()) return;
     m_coverState = CoverState::Preparing;
     m_coverOpen = open;
+    m_position = -1;
+    m_automaticCover = automatic;
+    saveEquipmentState();
     ModernWidgets::setPairSelection(ui->pushButton_openGaizi, ui->pushButton_closeGaizi, open ? 1 : 0);
     m_coverDurationMs = seconds * 1000;
     ui->pushButton_openGaizi->setEnabled(false);
@@ -184,7 +280,7 @@ void QSetLightDlg::startCover(bool open)
         return;
     }
     setControlStatus(open ? QStringLiteral("正在打开防水盖…") : QStringLiteral("正在关闭防水盖…"), "busy");
-    m_coverTimer->start(1000);
+    m_coverTimer->start(TunnelAutomation::relayDelayMs);
 }
 
 void QSetLightDlg::advanceCover()
@@ -210,7 +306,7 @@ void QSetLightDlg::advanceCover()
             return;
         }
         m_coverState = CoverState::Settling;
-        m_coverTimer->start(1000);
+        m_coverTimer->start(TunnelAutomation::relayDelayMs);
     }
     else if (m_coverState == CoverState::Settling)
     {
@@ -240,10 +336,25 @@ void QSetLightDlg::finishCover(const QString& error)
     }
     else
     {
+        m_position = int(m_coverOpen);
         setControlStatus(QStringLiteral("防水盖控制指令执行完成"), "ok");
     }
     ui->pushButton_openGaizi->setEnabled(true);
     ui->pushButton_closeGaizi->setEnabled(true);
+    saveEquipmentState();
+    const int next = m_pendingCover;
+    m_pendingCover = -1;
+    if (!finalError.isEmpty()) {
+        emit equipmentMessage(finalError, true);
+    } else if (next >= 0 && next != m_position) {
+        startCover(next == 1, true);
+        if (coverBusy()) return;
+    } else if (m_automaticCover) {
+        const bool ready = equipmentReady(m_coverOpen);
+        const QString text = m_coverOpen ? QStringLiteral("自动开盖指令执行完成") : QStringLiteral("自动关盖指令执行完成");
+        emit equipmentMessage(ready ? text : text + QStringLiteral("，请检查照明状态"), !ready);
+    }
+    emit coverIdle();
 }
 
 //////开闭照明动作：一次掩码更新，仅修改配置范围内的照明位。/////////////
@@ -343,6 +454,11 @@ void QSetLightDlg::freshLedStatus()
     unsigned char portData = 0;
     const bool ok = m_outputReady && m_output->ReadValue(portData);
     if (m_outputReady && !ok) showControlError(QStringLiteral("照明状态回读"), m_output->LastError());
+    const int actual = ok ? int(portData & AcquisitionControl::lightMask(g_program_setInfor.CameraNumber)) : -1;
+    if (actual != m_lightMask) {
+        m_lightMask = actual;
+        saveEquipmentState();
+    }
     int supported = 0, enabled = 0;
     for (int i = 0; i < MAXCAMNUM; ++i) {
         if (!label_led[i]) continue;

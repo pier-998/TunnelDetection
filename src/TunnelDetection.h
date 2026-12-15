@@ -1,5 +1,6 @@
-#pragma once
+﻿#pragma once
 #include <QElapsedTimer>
+#include "TunnelAutomation.h"
 #include <QPointer>
 #include "ui_TunnelDetection.h"
 #include "Globals.h"
@@ -233,9 +234,20 @@ public:
      void pushButton_GD_closemingzhaoSlot();
 
  private:
+     QAction* m_runtimeAction = nullptr;
+     bool m_detectionComplete = false; // 仅当前任务正常结束可置位，不保存到 ini
+     QPointer<QMessageBox> m_completionBox;
+     bool m_closeInProgress = false;
+     bool m_sessionSaveFailed = false;
+     bool m_missedTunnel = false;
+     bool m_equipmentEnabled = false;
+     TunnelAutomation::Approach m_approach;
+     TunnelAutomation::Route route() const;
+     void afterRecordedGroup(int last, double km, qint64 closeMs);
+     void finishAutomaticRun(bool lastRecorded, double km);
+     void editRuntimeConfig();
      void failAutomaticAcquisition(int tunnelIndex, const QString& error);
      bool prepareAutoTunnelGroup(int firstIdx);
-     bool isAutoTunnelGroupLast(int tunnelIdx) const;
      void finishAutoTunnelGroup(int endTunnelIdx, double endMileage);
      std::vector<int> m_autoGroupIndices; // 本次连续录制包含的隧道索引（按行车顺序）
      QString m_autoGroupNumbers;          // 合并后的隧道编号，用“-”连接
