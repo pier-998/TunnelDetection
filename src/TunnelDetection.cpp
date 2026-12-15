@@ -3,8 +3,19 @@
 
 #include <QApplication>
 #include <QCloseEvent>
+#include <QIcon>
+#include <QToolButton>
+#include "ModernStyle.h"
+#include "CameraUiHelper.h"
+#include <QPalette>
+#include <QScrollArea>
+#include <QResizeEvent>
+#include <QWindow>
+#include <QScreen>
+#include <QFontMetrics>
+#include <QTimer>
+#include <functional>
 #include <QKeyEvent>
-#include <QPainter>
 #include <QApplication>
 #include <QPixmap>
 #include <QRegularExpression>
@@ -12,13 +23,92 @@
 #include <cmath>
 #include <vector>
 
+namespace {
+// Recalculate after Qt has assigned the actual central viewport geometry.
+class MainViewport : public QScrollArea
+{
+public:
+    using QScrollArea::QScrollArea;
+    std::function<void()> fit;
+    void watchContent(QWidget *content) { content->installEventFilter(this); }
+protected:
+    bool eventFilter(QObject *object, QEvent *event) override
+    {
+        if (event->type() == QEvent::LayoutRequest || event->type() == QEvent::FontChange ||
+            event->type() == QEvent::StyleChange)
+            scheduleFit();
+        return QScrollArea::eventFilter(object, event);
+    }
+public:
+    void scheduleFit()
+    {
+        if (pending) return;
+        pending = true;
+        QTimer::singleShot(0, this, [this]() {
+            pending = false;
+            if (fit) fit();
+        });
+    }
+protected:
+    bool viewportEvent(QEvent *event) override
+    {
+        const bool result = QScrollArea::viewportEvent(event);
+        if (event->type() == QEvent::Resize || event->type() == QEvent::Show)
+            scheduleFit();
+        return result;
+    }
+private:
+    bool pending = false;
+};
+}
+
 TunnelDetection::TunnelDetection(QWidget* parent)
     : QMainWindow(parent)
     , ui(new Ui::TunnelDetection)
 {
     ui->setupUi(this);
 
-    setWindowTitle(QStringLiteral("隧道图像采集程序V2.0"));
+    setWindowTitle(QStringLiteral("隧道图像采集程序V2.12"));
+    setWindowIcon(QIcon(":/images/app.png"));
+    setStyleSheet(ModernStyle::sheet() + QStringLiteral(R"QSS(
+QMainWindow#TunnelDetection QToolBar {
+    background: #F8FAFC;
+    spacing: 4px;
+    padding: 2px 6px;
+    border: none;
+}
+QMainWindow#TunnelDetection QToolBar QToolButton {
+    min-width: 88px;
+    max-width: 88px;
+    min-height: 84px;
+    max-height: 84px;
+    padding: 2px 3px 1px 3px;
+    margin: 0px;
+    border: 1px solid transparent;
+    border-radius: 8px;
+}
+QMainWindow#TunnelDetection QToolButton:hover { background: #EAF1F7; border-color: #CBD5E1; }
+QMainWindow#TunnelDetection QToolButton:pressed { background: #CBD5E1; }
+QWidget#cameraStatusBox {
+    background: #F8FAFC;
+    border: 1px solid #DCE4EE;
+    border-radius: 7px;
+}
+QLabel#camTitle {
+    color: #1E293B;
+    font-weight: 600;
+    padding: 0px 3px;
+}
+QGroupBox#mainInfoCard { background: #FFFFFF; border: 1px solid #E2E8F0; border-radius: 10px; margin-top: 0px; padding-top: 0px; }
+QLabel#mainInfoTitle { color: #0F172A; background: #F1F5F9; border-radius: 6px; padding: 3px 10px; font-weight: bold; }
+QPushButton[mainChoice="true"] { background: #FFFFFF; border: 1px solid #CBD5E1; border-radius: 8px; padding: 3px 8px; text-align: center; color: #334155; }
+QPushButton[mainChoice="true"]:checked { background: #CBD5E1; color: #0F172A; }
+QPushButton[mainChoice="true"]:hover { border-color: #94A3B8; }
+QPushButton[mainChoice="true"]:disabled { color: #94A3B8; }
+QLabel[mainMetric="true"] { background: #EAF1F7; color: #0F172A; border: 1px solid #E2E8F0; border-radius: 6px; font-size: 19px; font-weight: bold; padding: 1px 5px; }
+QTableWidget#tableWidget { selection-background-color: #DBEAFE; selection-color: #0F172A; }
+QTableWidget#tableWidget::item:selected { background-color: #DBEAFE; color: #0F172A; }
+)QSS")); // 现代浅色主题（放在创建控件之前，后面按工具栏高度计算显示区域时才准确）
 
     m_bureau_name = QStringLiteral("路局名称");
     m_strLineName = QStringLiteral("线路名称");
@@ -82,61 +172,66 @@ TunnelDetection::TunnelDetection(QWidget* parent)
 
     // 主界面整体是上中下结构
     QVBoxLayout *fullLayout = new QVBoxLayout();
-    fullLayout->setContentsMargins(1, 1, 1, 1);  // 对话框左右边距10
-    fullLayout->setSpacing(1); // 上下边距
+    fullLayout->setContentsMargins(2, 2, 2, 2);
+    fullLayout->setSizeConstraint(QLayout::SetMinimumSize);  // 对话框左右边距10
+    fullLayout->setSpacing(8); // 上下边距
 
     // 最上边是Hlayout,大按钮
     QHBoxLayout *upupLayout = new QHBoxLayout();
     upupLayout->setContentsMargins(1, 1, 1, 1);  // 对话框左右边距10
     upupLayout->setSpacing(1); // 上下边距
 
-    // 上边是Hlayout,分4段，看相机数量
+    // 顶部相机状态：每台相机的名称、连接状态、存储状态放在同一个卡片内。
+    // 卡片等比例分配宽度，避免各状态标签彼此粘连。
     QHBoxLayout *upLayout = new QHBoxLayout();
-    upLayout->setContentsMargins(1, 1, 1, 1);  // 对话框左右边距10
-    upLayout->setSpacing(1); // 上下边距
+    upLayout->setContentsMargins(4, 2, 4, 2);
+    upLayout->setSpacing(8);
 
     for (int i = 0; i < g_program_setInfor.CameraNumber; i++)
     {
-        QGridLayout *Layout_cam = new QGridLayout();
-        Layout_cam->setContentsMargins(1, 0, 1, 0); // 左右边距1，上下边距0
-        Layout_cam->setSpacing(2); // 控件间距
+        QWidget *cameraStatusBox = new QWidget(this);
+        cameraStatusBox->setObjectName("cameraStatusBox");
+        cameraStatusBox->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+        cameraStatusBox->setMinimumHeight(32);
 
-        // 相机名称
-        QString strshow = QStringLiteral("相机：");
-        int CPos = g_cameraInfor[i].Name.indexOf('C', 0);
-        QString strCameraNameSN = g_cameraInfor[i].Name.mid(0, CPos);
-        strshow += strCameraNameSN;
+        QHBoxLayout *cameraStatusLayout = new QHBoxLayout(cameraStatusBox);
+        cameraStatusLayout->setContentsMargins(7, 3, 7, 3);
+        cameraStatusLayout->setSpacing(6);
 
-        QLabel *label_cn = new QLabel(strshow);
-        Label_camName[i] = new QLabel;
-        Layout_cam->addWidget(label_cn, 0, 0);
-        //	Layout_cam->addWidget(Label_camName[i], 0, 1);
-        label_cn->setStyleSheet("font: bold 15px;");
-        label_cn->setAlignment(Qt::AlignCenter);
+        QLabel *label_cn = new QLabel(CameraUiHelper::displayName(g_cameraInfor[i].Name), cameraStatusBox);
+        label_cn->setToolTip(g_cameraInfor[i].Name);
+        label_cn->setObjectName("camTitle");
+        label_cn->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+        label_cn->setMinimumWidth(82);
         label_cn->setMaximumHeight(22);
-        Label_camName[i]->setAlignment(Qt::AlignCenter);
-        Label_camName[i]->setText(strCameraNameSN);
-        Label_camName[i]->setMaximumHeight(22);
 
-        // 是否连接
-        label_isConnect[i] = new QLabel(QStringLiteral("未连接"));
-        Layout_cam->addWidget(label_isConnect[i], 0, 2);
+        Label_camName[i] = label_cn;
+
+        // 连接状态
+        label_isConnect[i] = new QLabel(QStringLiteral("未连接"), cameraStatusBox);
         label_isConnect[i]->setAlignment(Qt::AlignCenter);
-        label_isConnect[i]->setStyleSheet("font: bold 15px;");
+        label_isConnect[i]->setObjectName("statusChip");
+        label_isConnect[i]->setMinimumWidth(72);
         label_isConnect[i]->setMaximumHeight(22);
+        ModernStyle::setChip(label_isConnect[i], QStringLiteral("未连接"), "warn");
 
-        // 是否存储
-        label_isSave[i] = new QLabel(QStringLiteral("未存储"));
-        Layout_cam->addWidget(label_isSave[i], 0, 3);
+        // 存储状态
+        label_isSave[i] = new QLabel(QStringLiteral("未存储"), cameraStatusBox);
         label_isSave[i]->setAlignment(Qt::AlignCenter);
-        label_isSave[i]->setStyleSheet("font: bold 15px;");
+        label_isSave[i]->setObjectName("statusChip");
+        label_isSave[i]->setMinimumWidth(72);
         label_isSave[i]->setMaximumHeight(22);
+        ModernStyle::setChip(label_isSave[i], QStringLiteral("未存储"), "idle");
 
-        upLayout->addLayout(Layout_cam);
+        cameraStatusLayout->addWidget(label_cn, 2);
+        cameraStatusLayout->addWidget(label_isConnect[i], 1);
+        cameraStatusLayout->addWidget(label_isSave[i], 1);
+        upLayout->addWidget(cameraStatusBox, 1);
     }
 
     fullLayout->addLayout(upLayout, 0);     // stretch=0，不拉伸
 
+    std::vector<QSize> nominalCameraSizes;
     // 中间是Hlayout,分4段，看相机数量
     QHBoxLayout *midLayout = new QHBoxLayout();
     midLayout->setContentsMargins(1, 1, 1, 1); // 对话框左右边距10
@@ -146,7 +241,8 @@ TunnelDetection::TunnelDetection(QWidget* parent)
     {
         QString strXH = QString(QStringLiteral("显示区域%1")).arg(i + 1, 0, 10);
         labelShowImg[i] = new QLabel(strXH);
-        labelShowImg[i]->setStyleSheet("border: 1px solid black;");
+        labelShowImg[i]->setObjectName("imgView");
+        labelShowImg[i]->setAttribute(Qt::WA_LayoutUsesWidgetRect);
         labelShowImg[i]->setAlignment(Qt::AlignCenter);
 
         // 显示区域尺寸：所有对象类型共用同一套逻辑，保证一定会设置固定宽高
@@ -191,6 +287,7 @@ TunnelDetection::TunnelDetection(QWidget* parent)
             iheigth = g_program_setInfor.Set_show_H;
             iwidth = g_program_setInfor.Set_show_W;
         }
+        nominalCameraSizes.emplace_back(qMax(1, iwidth), qMax(1, iheigth));
         labelShowImg[i]->setFixedHeight(iheigth);
         labelShowImg[i]->setFixedWidth(iwidth);
         midLayout->addWidget(labelShowImg[i]);
@@ -237,8 +334,10 @@ TunnelDetection::TunnelDetection(QWidget* parent)
     connect(ui->radioButton_shang, SIGNAL(clicked()), this, SLOT(onRadioClickSlot()));
     connect(ui->radioButton_xia, SIGNAL(clicked()), this, SLOT(onRadioClickSlot()));
     ui->radioButton_shang->setCheckable(true);
+    ui->radioButton_shang->setProperty("mainChoice", true);
     ui->radioButton_shang->setChecked(false);
     ui->radioButton_xia->setCheckable(true);
+    ui->radioButton_xia->setProperty("mainChoice", true);
     ui->radioButton_xia->setChecked(true);
     if (m_strXB == QStringLiteral("上行"))
     {
@@ -260,8 +359,10 @@ TunnelDetection::TunnelDetection(QWidget* parent)
     connect(ui->radioButton_milInc, SIGNAL(clicked()), this, SLOT(onmilRadioClickSlot()));
     connect(ui->radioButton_milDec, SIGNAL(clicked()), this, SLOT(onmilRadioClickSlot()));
     ui->radioButton_milInc->setCheckable(true);
+    ui->radioButton_milInc->setProperty("mainChoice", true);
     ui->radioButton_milInc->setChecked(true);
     ui->radioButton_milDec->setCheckable(true);
+    ui->radioButton_milDec->setProperty("mainChoice", true);
     ui->radioButton_milDec->setChecked(false);
     if (m_strMilDir == QStringLiteral("增加"))
     {
@@ -283,8 +384,10 @@ TunnelDetection::TunnelDetection(QWidget* parent)
     connect(ui->radioButton_chetouBig, SIGNAL(clicked()), this, SLOT(onchetouRadioClickSlot()));
     connect(ui->radioButton_chetouSmall, SIGNAL(clicked()), this, SLOT(onchetouRadioClickSlot()));
     ui->radioButton_chetouBig->setCheckable(true);
+    ui->radioButton_chetouBig->setProperty("mainChoice", true);
     ui->radioButton_chetouBig->setChecked(true);
     ui->radioButton_chetouSmall->setCheckable(true);
+    ui->radioButton_chetouSmall->setProperty("mainChoice", true);
     ui->radioButton_chetouSmall->setChecked(false);
     if (m_strChetou == QStringLiteral("大里程"))
     {
@@ -305,81 +408,101 @@ TunnelDetection::TunnelDetection(QWidget* parent)
     ui->label_lineXB->setMinimumWidth(70);
     ui->label_milDir->setMinimumWidth(70);
     ui->label_chetouDir->setMinimumWidth(70);
-    ui->lineEdit_lineName->setMinimumWidth(120);
-    ui->lineEdit_decTime->setMinimumWidth(120);
+    ui->lineEdit_lineName->setMinimumWidth(170);
+    ui->lineEdit_decTime->setMinimumWidth(170);
 
     const int screenWidth = mRect.width();
-    int CamLayout_width = qBound(220, screenWidth * 13 / 100, 320);
+    int CamLayout_width = qBound(300, screenWidth * 16 / 100, 360); // 下限300，保证行车信息内容显示完整
     if (g_program_setInfor.ObjectType == QStringLiteral("无砟轨道"))
     {
-        CamLayout_width = qBound(220, screenWidth * 23 / 100, 300);
+        CamLayout_width = qBound(300, screenWidth * 23 / 100, 330);
     }
-    m_tableWidget_width = qMax(760, screenWidth - CamLayout_width * 2 - 20);
+    const int positionWidth = CamLayout_width + 20;
+    const int infoCardsWidth = CamLayout_width + positionWidth;
+    m_tableWidget_width = qMax(760, screenWidth - infoCardsWidth - 20);
     init_tableWidget();
 
-    QGroupBox *CamLayout1_groupBox = new QGroupBox(QStringLiteral("行车信息"));
+    QGroupBox *CamLayout1_groupBox = new QGroupBox();
     CamLayout1_groupBox->setAlignment(Qt::AlignCenter);
-    CamLayout1_groupBox->setMaximumWidth(CamLayout_width);
+    CamLayout1_groupBox->setObjectName("mainInfoCard");
+    CamLayout1_groupBox->setMinimumWidth(CamLayout_width);
+    // Let the actual font/DPI minimum size take precedence over nominal width.
     // 用外层布局上下加 stretch 使内部控件整体上下居中
     QVBoxLayout *wrapper1 = new QVBoxLayout();
     wrapper1->addStretch(1);
     wrapper1->addLayout(CamLayout1);
     wrapper1->addStretch(1);
+    CamLayout1_groupBox->setAccessibleName(QStringLiteral("行车信息"));
+    auto *CamLayout1_groupBox_title = new QLabel(QStringLiteral("行车信息"));
+    CamLayout1_groupBox_title->setObjectName("mainInfoTitle");
+    CamLayout1_groupBox_title->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+    wrapper1->insertWidget(0, CamLayout1_groupBox_title, 0, Qt::AlignLeft);
+    CamLayout1_groupBox->setAttribute(Qt::WA_LayoutUsesWidgetRect);
     CamLayout1_groupBox->setLayout(wrapper1);
 
     // 下.2是位置信息设置
     QGridLayout *CamLayout2 = new QGridLayout();
-    CamLayout2->setContentsMargins(0, 0, 0, 0);
-    CamLayout2->setHorizontalSpacing(10);
-    CamLayout2->setContentsMargins(10, 10, 10, 10);  // 对话框左右边距10
-    CamLayout2->setSpacing(10); // 上下边距
+    CamLayout2->setContentsMargins(15, 10, 15, 10);
+    CamLayout2->setHorizontalSpacing(0);
+    // 仅数值列接收剩余宽度，标签、冒号和单位按内容排布。
+    CamLayout2->setColumnStretch(2, 1);
+    for (QLabel *unit : {ui->label_nmilk, ui->label_spekh}) {
+        unit->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+        unit->setIndent(8);
+    }
+    CamLayout2->setVerticalSpacing(8);
+    CamLayout2->setAlignment(Qt::AlignVCenter);
 
-    ui->lcdNumber_nmil->setDigitCount(8); // 设置数字位数为6位
-    ui->lcdNumber_spe->setDigitCount(8);  // 设置数字位数为6位
+    // 字段名称随模式更新，冒号独立占列，保持五行对齐。
+    auto addPositionLabel = [CamLayout2](QLabel *label, int row) {
+        label->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+        auto *colon = new QLabel(QStringLiteral("："));
+        colon->setContentsMargins(0, 0, 5, 0);
+        colon->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        CamLayout2->addWidget(label, row, 0);
+        CamLayout2->addWidget(colon, row, 1);
+    };
 
-    QColor color = QColor(0, 255, 127);
-    QString winColor = color.name();
+    for (QLabel *metric : {ui->lcdNumber_nmil, ui->lcdNumber_spe})
+    {
+        metric->setProperty("mainMetric", true);
+        metric->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        metric->setMinimumWidth(90);
+        metric->setText(QStringLiteral("0"));
+    }
 
-    ui->lcdNumber_nmil->setStyleSheet("QLCDNumber {background-color:" + winColor + ";color:black;border: 1px solid black;font: bold 28px;}");
-    ui->lcdNumber_spe->setStyleSheet("QLCDNumber {background-color:" + winColor + ";color:black;border: 1px solid black;font: bold 24px;}");
-    ui->lcdNumber_nmil->setSegmentStyle(QLCDNumber::Flat); // 设置数字显示风格为扁平风格
-    ui->lcdNumber_spe->setSegmentStyle(QLCDNumber::Flat);  // 设置数字显示风格为扁平风格
-    ui->lcdNumber_nmil->display(1234.56);                  // 显示数字123456
-    ui->lcdNumber_spe->display(78.56);                     // 显示数字123456
-
-    CamLayout2->addWidget(ui->label_nmil, 0, 0);
-    CamLayout2->addWidget(ui->lcdNumber_nmil, 0, 1);
-    CamLayout2->addWidget(ui->label_nmilk, 0, 2);
-    ui->lcdNumber_nmil->setMaximumHeight(30);
-    CamLayout2->addWidget(ui->label_spe, 1, 0);
-    CamLayout2->addWidget(ui->lcdNumber_spe, 1, 1);
-    CamLayout2->addWidget(ui->label_spekh, 1, 2);
-    ui->lcdNumber_spe->setMaximumHeight(30);
+    addPositionLabel(ui->label_nmil, 0);
+    CamLayout2->addWidget(ui->lcdNumber_nmil, 0, 2);
+    CamLayout2->addWidget(ui->label_nmilk, 0, 3);
+    addPositionLabel(ui->label_spe, 1);
+    CamLayout2->addWidget(ui->lcdNumber_spe, 1, 2);
+    CamLayout2->addWidget(ui->label_spekh, 1, 3);
 
     // 起止里程
-    QLabel *label_smil = new QLabel(QStringLiteral("起始里程："));
+    QLabel *label_smil = new QLabel(QStringLiteral("起始里程"));
     LineEdit_smil = new QLineEdit;
     LineEdit_smil->setReadOnly(true);
-    label_smil->setAlignment(Qt::AlignRight);
-    CamLayout2->addWidget(label_smil, 2, 0);
-    CamLayout2->addWidget(LineEdit_smil, 2, 1, 1, 2);
-    QLabel *label_emil = new QLabel(QStringLiteral("终止里程："));
+    addPositionLabel(label_smil, 2);
+    CamLayout2->addWidget(LineEdit_smil, 2, 2, 1, 2);
+    QLabel *label_emil = new QLabel(QStringLiteral("终止里程"));
     LineEdit_emil = new QLineEdit;
     LineEdit_emil->setReadOnly(true);
-    label_emil->setAlignment(Qt::AlignRight);
-    CamLayout2->addWidget(label_emil, 3, 0);
-    CamLayout2->addWidget(LineEdit_emil, 3, 1, 1, 2);
+    addPositionLabel(label_emil, 3);
+    CamLayout2->addWidget(LineEdit_emil, 3, 2, 1, 2);
     Mil_over_slots(m_strStartMil, m_strEndMil);
 
-    QLabel *label_cunchu = new QLabel(QStringLiteral("磁盘容量："));
+    QLabel *label_cunchu = new QLabel(QStringLiteral("剩余/总量"));
     LineEdit_cunchu = new QLineEdit;
     LineEdit_cunchu->setReadOnly(true);
-    label_cunchu->setAlignment(Qt::AlignRight);
-    CamLayout2->addWidget(label_cunchu, 4, 0);
-    CamLayout2->addWidget(LineEdit_cunchu, 4, 1, 1, 2);
+    addPositionLabel(label_cunchu, 4);
+    CamLayout2->addWidget(LineEdit_cunchu, 4, 2, 1, 2);
+
+    // 让布局按字体和样式计算行高，五行均分可用高度。
+    for (int row = 0; row < 5; ++row)
+        CamLayout2->setRowStretch(row, 1);
 
     QWidget *actWidget = new QWidget();
-    actWidget->setMaximumWidth(CamLayout_width);
+
     actWidget->setLayout(CamLayout2);
 
     QHBoxLayout *myLayout = new QHBoxLayout();
@@ -387,35 +510,52 @@ TunnelDetection::TunnelDetection(QWidget* parent)
     myLayout->setSpacing(1); // 上下边距
     myLayout->addWidget(actWidget);
 
-    QGroupBox *CamLayout2_groupBox = new QGroupBox(QStringLiteral("位置信息"));
+    QGroupBox *CamLayout2_groupBox = new QGroupBox();
     CamLayout2_groupBox->setAlignment(Qt::AlignCenter);
-    CamLayout2_groupBox->setMaximumWidth(CamLayout_width);
+    CamLayout2_groupBox->setObjectName("mainInfoCard");
+    CamLayout2_groupBox->setMinimumWidth(positionWidth);
+
     // 用外层布局上下加 stretch 使内部控件整体上下居中
     QVBoxLayout *wrapper2 = new QVBoxLayout();
     wrapper2->addStretch(1);
     wrapper2->addLayout(myLayout);
     wrapper2->addStretch(1);
+    CamLayout2_groupBox->setAccessibleName(QStringLiteral("位置信息"));
+    auto *CamLayout2_groupBox_title = new QLabel(QStringLiteral("位置信息"));
+    CamLayout2_groupBox_title->setObjectName("mainInfoTitle");
+    CamLayout2_groupBox_title->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+    wrapper2->insertWidget(0, CamLayout2_groupBox_title, 0, Qt::AlignLeft);
+    CamLayout2_groupBox->setAttribute(Qt::WA_LayoutUsesWidgetRect);
     CamLayout2_groupBox->setLayout(wrapper2);
 
     // 将两个 GroupBox 包在同一个水平容器中，并排横放后整体居中
     QHBoxLayout *leftPanelLayout = new QHBoxLayout();
     leftPanelLayout->setContentsMargins(0, 0, 0, 0);
     leftPanelLayout->setSpacing(6);
-    leftPanelLayout->addWidget(CamLayout1_groupBox);
-    leftPanelLayout->addWidget(CamLayout2_groupBox);
+    leftPanelLayout->addWidget(CamLayout1_groupBox, 1);
+    leftPanelLayout->addWidget(CamLayout2_groupBox, 1);
 
     QWidget *leftPanelWidget = new QWidget();
-    leftPanelWidget->setMaximumWidth(CamLayout_width * 2 + 6);
+    leftPanelWidget->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Expanding);
     leftPanelWidget->setLayout(leftPanelLayout);
 
     downLayout->addWidget(leftPanelWidget);
 
     // 下.3是正在检测的隧道列表
-    ui->tableWidget->setMinimumWidth(760); //
+    ui->tableWidget->setMinimumWidth(360); //
     ui->tableWidget->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     ui->tableWidget->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
     ui->tableWidget->verticalHeader()->setVisible(false);
+    ui->tableWidget->verticalHeader()->setDefaultSectionSize(30);
     ui->tableWidget->setSelectionBehavior(QAbstractItemView::SelectRows);
+    ui->tableWidget->setAlternatingRowColors(false);
+    QPalette tablePalette = ui->tableWidget->palette();
+    for (QPalette::ColorGroup group : {QPalette::Active, QPalette::Inactive})
+    {
+        tablePalette.setColor(group, QPalette::Highlight, QColor("#DBEAFE"));
+        tablePalette.setColor(group, QPalette::HighlightedText, QColor("#0F172A"));
+    }
+    ui->tableWidget->setPalette(tablePalette);
     // 添加表格右键菜单
     ui->tableWidget->setContextMenuPolicy(Qt::CustomContextMenu);
     originDataTableContextMenu = new QMenu(this);
@@ -426,7 +566,7 @@ TunnelDetection::TunnelDetection(QWidget* parent)
     // 表格右键菜单项的信号槽连接
     connect(originDataTableContextMenu, SIGNAL(triggered(QAction *)), this, SLOT(slotMenuClicked(QAction *)));
     connect(ui->tableWidget, SIGNAL(customContextMenuRequested(const QPoint &)), this, SLOT(tableContexMenuRequested(const QPoint &)));
-    downLayout->addWidget(ui->tableWidget);
+    downLayout->addWidget(ui->tableWidget, 1);
     if (g_program_setInfor.ObjectType == QStringLiteral("无砟轨道"))
     {
         ui->tableWidget->hide();
@@ -477,6 +617,7 @@ TunnelDetection::TunnelDetection(QWidget* parent)
         ui->pushButton_GD_openzhaoming->setMinimumWidth(130);
         ui->pushButton_GD_openzhaoming->setMaximumWidth(200);
         ui->pushButton_GD_openzhaoming->setMinimumHeight(56);
+        ui->pushButton_GD_openzhaoming->setProperty("variant", "primary");
         ui->pushButton_GD_openzhaoming->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
         connect(ui->pushButton_GD_openzhaoming, &QPushButton::clicked, this, &TunnelDetection::pushButton_GD_openzhaomingSlot);
         gdLayout->addStretch(1);
@@ -500,13 +641,20 @@ TunnelDetection::TunnelDetection(QWidget* parent)
         gd2Layout->addLayout(gdLayout);
         gd2Layout->addStretch(4);
 
-        QGroupBox *gd_groupBox = new QGroupBox(QStringLiteral("无砟轨道小车检测控制"));
+        QGroupBox *gd_groupBox = new QGroupBox();
         gd_groupBox->setAlignment(Qt::AlignCenter);
-        const int gdPanelWidth = qBound(400, screenWidth - CamLayout_width * 2 - 36, 650);
+        gd_groupBox->setObjectName("mainInfoCard");
+        const int gdPanelWidth = qBound(400, screenWidth - infoCardsWidth - 36, 650);
         gd_groupBox->setMaximumWidth(gdPanelWidth);
         gd_groupBox->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+        gd_groupBox->setAccessibleName(QStringLiteral("无砟轨道小车检测控制"));
+        auto *gd_groupBox_title = new QLabel(QStringLiteral("无砟轨道小车检测控制"));
+        gd_groupBox_title->setObjectName("mainInfoTitle");
+        gd_groupBox_title->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+        gd2Layout->insertWidget(0, gd_groupBox_title, 0, Qt::AlignLeft);
+        gd_groupBox->setAttribute(Qt::WA_LayoutUsesWidgetRect);
         gd_groupBox->setLayout(gd2Layout);
-        downLayout->addWidget(gd_groupBox);
+        downLayout->addWidget(gd_groupBox, 1);
     }
 
     // 下.3是限界区域
@@ -515,42 +663,80 @@ TunnelDetection::TunnelDetection(QWidget* parent)
     //	ui->graphicsView->setMinimumWidth(1200);//
     //	downLayout->addWidget(ui->graphicsView);
 
-    // 防止上下区域重叠：显示区域是固定尺寸，如果 “显示区域高度 + 下方区域最小高度” 超过屏幕可用高度，
-    // 布局只能压缩，下方的行车信息/位置信息/控制面板就会盖住显示区域。
-    // 这里按屏幕可用高度计算显示区域允许的最大高度，超出时等比例缩小（图像是按label尺寸拉伸显示的，必须保持宽高比）。
-    if (g_program_setInfor.Set_show_WH != 1) // 手动设置的宽高以用户设置为准
-    {
-        const int availH = QGuiApplication::primaryScreen()->availableGeometry().height();
-        int toolBarH = 0;
-        QToolBar *bars[] = {loadToolBar, moduleToolBar, systemToolBar};
-        for (QToolBar *tb : bars)
-        {
-            if (tb != nullptr)
-                toolBarH = qMax(toolBarH, tb->sizeHint().height());
-        }
-        const int kFrameReserve = 40; // 窗口标题栏及边框
-        const int reservedH = kFrameReserve + menuBar()->sizeHint().height() + toolBarH +
-                              statusBar()->sizeHint().height() + upLayout->sizeHint().height() +
-                              downLayout->minimumSize().height() + fullLayout->spacing() * 2 + 6;
-        const int maxShowH = qMax(150, availH - reservedH);
-        for (int i = 0; i < g_program_setInfor.CameraNumber; i++)
-        {
-            const int h = labelShowImg[i]->maximumHeight(); // 固定尺寸：min==max
-            const int w = labelShowImg[i]->maximumWidth();
-            if (h > maxShowH && h > 0)
-            {
-                labelShowImg[i]->setFixedHeight(maxShowH);
-                labelShowImg[i]->setFixedWidth(qMax(50, w * maxShowH / h));
-            }
-        }
-        qDebug() << "show area max height:" << maxShowH << "avail:" << availH << "reserved:" << reservedH;
-    }
-
-    fullLayout->addLayout(downLayout, 1);   // stretch=1，占据所有剩余空间
-
+    // Preserve the original three rows; enforce their actual minimum sizes.
+    // Isolate the bottom row in a real widget so style layout margins cannot
+    // move its children into the camera row.
+    QWidget *bottomPanel = new QWidget();
+    bottomPanel->setAttribute(Qt::WA_LayoutUsesWidgetRect);
+    bottomPanel->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+    bottomPanel->setLayout(downLayout);
+    ui->tableWidget->setAttribute(Qt::WA_LayoutUsesWidgetRect);
+    fullLayout->addWidget(bottomPanel, 1);
     QWidget *widget = new QWidget();
     widget->setLayout(fullLayout);
-    this->setCentralWidget(widget);
+    auto *viewport = new MainViewport(this);
+    viewport->setFrameShape(QFrame::NoFrame);
+    viewport->setWidgetResizable(true);
+    viewport->setHorizontalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    viewport->setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    viewport->setWidget(widget);
+    setCentralWidget(viewport);
+    viewport->watchContent(widget);
+
+    const bool manualSize = g_program_setInfor.Set_show_WH == 1;
+    viewport->fit = [this, viewport, widget, fullLayout, upLayout, midLayout,
+                     downLayout, bottomPanel, nominalCameraSizes, manualSize]() {
+        if (nominalCameraSizes.empty()) return;
+        widget->ensurePolished();
+        for (QWidget *child : bottomPanel->findChildren<QWidget *>())
+            child->ensurePolished();
+        downLayout->invalidate();
+        fullLayout->invalidate();
+        const QMargins outer = fullLayout->contentsMargins();
+        const QMargins middle = midLayout->contentsMargins();
+        const int gaps = qMax(0, int(nominalCameraSizes.size()) - 1) * midLayout->spacing();
+        int totalW = 0, maxH = 1;
+        for (const QSize &size : nominalCameraSizes) {
+            totalW += size.width();
+            maxH = qMax(maxH, size.height());
+        }
+        // Use the real viewport, not primary-screen height or estimated toolbar height.
+        const QSize available = viewport->viewport()->size();
+        const int reservedH = outer.top() + outer.bottom() + middle.top() + middle.bottom()
+                            + 2 * fullLayout->spacing() + upLayout->minimumSize().height()
+                            + qMax(downLayout->minimumSize().height(), bottomPanel->minimumSizeHint().height())
+                            + qMax(8, widget->fontMetrics().height() / 2);
+        const int availableW = available.width() - outer.left() - outer.right()
+                             - middle.left() - middle.right() - gaps;
+        const int availableH = available.height() - reservedH;
+        const double scale = manualSize ? 1.0 : qMax(0.01, qMin(
+            double(qMax(1, availableW)) / qMax(1, totalW),
+            double(qMax(1, availableH)) / maxH));
+        for (int i = 0; i < int(nominalCameraSizes.size()); ++i) {
+            const QSize base = nominalCameraSizes[i];
+            const QSize target(qMax(1, int(base.width() * scale)),
+                               qMax(1, int(base.height() * scale)));
+            if (labelShowImg[i]->minimumSize() != target || labelShowImg[i]->maximumSize() != target)
+                labelShowImg[i]->setFixedSize(target);
+        }
+        fullLayout->invalidate();
+        fullLayout->activate();
+        // Explicitly enforce the complete layout minimum, including manual
+        // camera dimensions. If the viewport is smaller, scroll instead of overlap.
+        const QSize required = fullLayout->minimumSize();
+        if (widget->minimumSize() != required)
+            widget->setMinimumSize(required);
+    };
+    // A DPI/screen transition may occur without a viewport resize.
+    QTimer::singleShot(0, viewport, [this, viewport]() {
+        if (QWindow *window = windowHandle()) {
+            connect(window, &QWindow::screenChanged, viewport, [viewport](QScreen *) {
+                viewport->scheduleFit();
+            });
+        }
+        viewport->scheduleFit();
+    });
+    viewport->scheduleFit();
 
     // 定时器，系统时间
     timerprogress = new QTimer(this);
@@ -605,7 +791,7 @@ TunnelDetection::TunnelDetection(QWidget* parent)
     // 设置照明（防水盖）开闭
     pSetLightDlg = NULL;
     pSetLightDlg = new QSetLightDlg(m_milDirect, this);
-    pSetLightDlg->setWindowTitle(QStringLiteral("设置照明（防水盖）开闭"));
+    pSetLightDlg->setWindowTitle(QStringLiteral("设置照明-防水盖开闭"));
 
     // 设置程序参数对话框
     pSetParaDlg = NULL;
@@ -764,6 +950,8 @@ void TunnelDetection::DefaultIniFile()
     writeToXmlElement(ProInforElement, "chukouThreshold", QString::number(g_program_setInfor.chukouThreshold, 10).toStdString().c_str());
     writeToXmlElement(ProInforElement, "AutoExposureEnterM", QString::number(g_program_setInfor.AutoExposureEnterM, 10).toStdString().c_str());
     writeToXmlElement(ProInforElement, "AutoExposureExitM", QString::number(g_program_setInfor.AutoExposureExitM, 10).toStdString().c_str());
+    writeToXmlElement(ProInforElement, "ChannelSizeRatioLowPercent", QString::number(g_program_setInfor.ChannelSizeRatioLowPercent, 'f', 2).toStdString().c_str());
+    writeToXmlElement(ProInforElement, "ChannelSizeRatioHighPercent", QString::number(g_program_setInfor.ChannelSizeRatioHighPercent, 'f', 2).toStdString().c_str());
     writeToXmlElement(ProInforElement, "GYKPosValue", QString::number(g_program_setInfor.GYKPosValue, 10).toStdString().c_str());
     writeToXmlElement(ProInforElement, "GYK0_or_COR1", QString::number(g_program_setInfor.GYK0_or_COR1, 10).toStdString().c_str());
     writeToXmlElement(ProInforElement, "DebugTimmerSwitch", QString::number(g_program_setInfor.DebugTimmerSwitch, 10).toStdString().c_str());
@@ -824,7 +1012,7 @@ void TunnelDetection::DefaultIniFile()
         writeToXmlElement(Camera_ITEM, "IsFlip", QString::number(g_cameraInfor[i].IsFlip, 10).toStdString().c_str());
         writeToXmlElement(Camera_ITEM, "FlipMode", QString::number(g_cameraInfor[i].FlipMode, 10).toStdString().c_str());
         writeToXmlElement(Camera_ITEM, "SaveTransform", QString::number(g_cameraInfor[i].SaveTransform, 10).toStdString().c_str());
-        writeToXmlElement(Camera_ITEM, "Gain", QString::number(g_cameraInfor[i].Gain, 10).toStdString().c_str());
+        writeToXmlElement(Camera_ITEM, "Gain", QString::number(g_cameraInfor[i].Gain, 'f', 2).toStdString().c_str());
         writeToXmlElement(Camera_ITEM, "isSingle", QString::number(g_cameraInfor[i].isSingle, 10).toStdString().c_str());
         writeToXmlElement(Camera_ITEM, "isDouble", QString::number(g_cameraInfor[i].isDouble, 10).toStdString().c_str());
         writeToXmlElement(Camera_ITEM, "isColorCamera", QString::number(g_cameraInfor[i].isColorCamera, 10).toStdString().c_str());
@@ -898,6 +1086,10 @@ bool TunnelDetection::LoadIniFile()
         g_program_setInfor.AutoExposureEnterM = QString(genElement->FirstChildElement("AutoExposureEnterM")->FirstChild()->Value()).toInt();
     if ((genElement->FirstChildElement("AutoExposureExitM") != NULL) && (genElement->FirstChildElement("AutoExposureExitM")->FirstChild() != NULL))
         g_program_setInfor.AutoExposureExitM = QString(genElement->FirstChildElement("AutoExposureExitM")->FirstChild()->Value()).toInt();
+    if ((genElement->FirstChildElement("ChannelSizeRatioLowPercent") != NULL) && (genElement->FirstChildElement("ChannelSizeRatioLowPercent")->FirstChild() != NULL))
+        g_program_setInfor.ChannelSizeRatioLowPercent = QString(genElement->FirstChildElement("ChannelSizeRatioLowPercent")->FirstChild()->Value()).toDouble();
+    if ((genElement->FirstChildElement("ChannelSizeRatioHighPercent") != NULL) && (genElement->FirstChildElement("ChannelSizeRatioHighPercent")->FirstChild() != NULL))
+        g_program_setInfor.ChannelSizeRatioHighPercent = QString(genElement->FirstChildElement("ChannelSizeRatioHighPercent")->FirstChild()->Value()).toDouble();
     if ((genElement->FirstChildElement("GYKPosValue") != NULL) && (genElement->FirstChildElement("GYKPosValue")->FirstChild() != NULL))
         g_program_setInfor.GYKPosValue = QString(genElement->FirstChildElement("GYKPosValue")->FirstChild()->Value()).toInt();
     if ((genElement->FirstChildElement("GYK0_or_COR1") != NULL) && (genElement->FirstChildElement("GYK0_or_COR1")->FirstChild() != NULL))
@@ -1000,7 +1192,7 @@ bool TunnelDetection::LoadIniFile()
             if ((preprocess_ITEM->FirstChildElement("SaveTransform") != NULL) && (preprocess_ITEM->FirstChildElement("SaveTransform")->FirstChild() != NULL))
                 g_cameraInfor[i].SaveTransform = QString(preprocess_ITEM->FirstChildElement("SaveTransform")->FirstChild()->Value()).toInt();
             if ((preprocess_ITEM->FirstChildElement("Gain") != NULL) && (preprocess_ITEM->FirstChildElement("Gain")->FirstChild() != NULL))
-                g_cameraInfor[i].Gain = QString(preprocess_ITEM->FirstChildElement("Gain")->FirstChild()->Value()).toInt();
+                g_cameraInfor[i].Gain = QString(preprocess_ITEM->FirstChildElement("Gain")->FirstChild()->Value()).toDouble();
             if ((preprocess_ITEM->FirstChildElement("isSingle") != NULL) && (preprocess_ITEM->FirstChildElement("isSingle")->FirstChild() != NULL))
                 g_cameraInfor[i].isSingle = QString(preprocess_ITEM->FirstChildElement("isSingle")->FirstChild()->Value()).toInt();
             if ((preprocess_ITEM->FirstChildElement("isDouble") != NULL) && (preprocess_ITEM->FirstChildElement("isDouble")->FirstChild() != NULL))
@@ -1049,7 +1241,7 @@ void TunnelDetection::createActions()
     connect(cameraAction, SIGNAL(triggered()), this, SLOT(cameraActionSlot()));
 
     // 2.2照明配置
-    lightAction = new QAction(QIcon(":/images/zhaoming.png"), QStringLiteral("&照明（防水盖）"), this);
+    lightAction = new QAction(QIcon(":/images/zhaoming.png"), QStringLiteral("&照明-防水盖"), this);
     connect(lightAction, SIGNAL(triggered()), this, SLOT(lightActionSlot()));
 
     // 2.3限界配置
@@ -1078,30 +1270,12 @@ void TunnelDetection::createActions()
     autoModelAction->setStatusTip(QStringLiteral("自动模式"));
     connect(autoModelAction, SIGNAL(triggered()), this, SLOT(autoModelActionSlot()));
 
-    // 3.1.1停止自动模式：图标 = 自动模式图标 + 右下角红色停止角标（无需新增资源文件）
-    {
-        QPixmap pm = QPixmap(":/images/auto.png");
-        if (pm.isNull())
-        {
-            pm = QPixmap(64, 64);
-            pm.fill(Qt::transparent);
-        }
-        pm = pm.scaled(64, 64, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-        QPainter painter(&pm);
-        painter.setRenderHint(QPainter::Antialiasing);
-        const QRect badge(pm.width() - 30, pm.height() - 30, 28, 28);
-        painter.setPen(QPen(Qt::white, 2));
-        painter.setBrush(QColor(220, 40, 40));
-        painter.drawEllipse(badge);
-        painter.setPen(Qt::NoPen);
-        painter.setBrush(Qt::white);
-        painter.drawRect(badge.adjusted(8, 8, -8, -8));
-        painter.end();
-        stopAutoModelAction = new QAction(QIcon(pm), QStringLiteral("&停止自动模式"), this);
-        stopAutoModelAction->setStatusTip(QStringLiteral("停止自动模式（可重新启动；手动采集不受影响）"));
-        stopAutoModelAction->setEnabled(false);
-        connect(stopAutoModelAction, SIGNAL(triggered()), this, SLOT(stopAutoModelActionSlot()));
-    }
+    // 3.1.1停止自动模式：使用独立 Qt 资源图标，避免运行时绘制
+    stopAutoModelAction = new QAction(QIcon(":/images/stop_auto.png"),
+                                      QStringLiteral("&停止自动模式"), this);
+    stopAutoModelAction->setStatusTip(QStringLiteral("停止自动模式（可重新启动；手动采集不受影响）"));
+    stopAutoModelAction->setEnabled(false);
+    connect(stopAutoModelAction, SIGNAL(triggered()), this, SLOT(stopAutoModelActionSlot()));
 
     // 3.2初始化
     connectAction = new QAction(QIcon(":/images/connect.ico"), QStringLiteral("&连接"), this);
@@ -1163,31 +1337,34 @@ void TunnelDetection::createMenus()
 }
 void TunnelDetection::createToolbars()
 {
-    //ui->menubar->hide();
-    // 加载菜单
-    loadToolBar = addToolBar(QStringLiteral("设置")); //
-    loadToolBar->setMovable(false);                   // 设置工具栏不可移动
-    loadToolBar->setIconSize(QSize(64, 64));          // 设置图标大小
+    // 使用一个统一工具栏，避免多个工具栏之间出现不一致的空白间隔。
+    // 保留原有成员指针别名，兼容工程中可能存在的其他引用。
+    loadToolBar = addToolBar(QStringLiteral("主工具栏"));
+    moduleToolBar = loadToolBar;
+    systemToolBar = loadToolBar;
+
+    loadToolBar->setMovable(false);
+    loadToolBar->setFloatable(false);
+    loadToolBar->setIconSize(QSize(56, 56));
+    loadToolBar->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+
     loadToolBar->addAction(loadTunnelAction);
+    loadToolBar->addAction(setMileageAction);
+    loadToolBar->addAction(cameraAction);
+    loadToolBar->addAction(lightAction);
+    loadToolBar->addAction(autoModelAction);
+    loadToolBar->addAction(stopAutoModelAction);
+    loadToolBar->addAction(startAcqAction);
+    loadToolBar->addAction(stopAcqAction);
 
-    // 设置菜单
-    moduleToolBar = addToolBar(QStringLiteral("设置")); //
-    moduleToolBar->setMovable(false);                   // 设置工具栏不可移动
-    moduleToolBar->setIconSize(QSize(64, 64));          // 设置图标大小
-    moduleToolBar->addAction(setMileageAction);
-    moduleToolBar->addAction(cameraAction);
-    moduleToolBar->addAction(lightAction);
-
-    // 系统菜单
-    systemToolBar = addToolBar(QStringLiteral("系统")); //
-    systemToolBar->setMovable(false);                   // 设置工具栏不可移动
-    systemToolBar->setIconSize(QSize(64, 64));          // 设置图标大小
-    systemToolBar->addAction(autoModelAction);
-    systemToolBar->addAction(stopAutoModelAction);
-    //	systemToolBar->addAction(connectAction);
-    //	systemToolBar->addAction(disConnectAction);
-    systemToolBar->addAction(startAcqAction);
-    systemToolBar->addAction(stopAcqAction);
+    // 所有按钮统一尺寸，使图标、文字和按钮间距整齐一致。
+    for (QToolButton *button : loadToolBar->findChildren<QToolButton *>())
+    {
+        button->setFixedSize(90, 88);
+        button->setToolButtonStyle(Qt::ToolButtonTextUnderIcon);
+        button->setIconSize(QSize(76, 76));
+        button->setAutoRaise(true);
+    }
 }
 void TunnelDetection::createStatusBar()
 {
@@ -1695,8 +1872,8 @@ void TunnelDetection::Mil_time_slots(double dmil, double dspeed)
         const double pulseMileageKm = qAbs(static_cast<double>(ms.iPulseCount)) * g_program_setInfor.PulseWidth / 1000.0 / 1000.0;
         const double showmil = m_strStartMil.toDouble() +
                                (m_strMilDir == QStringLiteral("减小") ? -pulseMileageKm : pulseMileageKm);
-        ui->lcdNumber_nmil->display(showmil); // 显示数字123456
-        ui->lcdNumber_spe->display(dspeed);   // 显示数字123456
+        ui->lcdNumber_nmil->setText(QString::number(showmil, 'f', 3)); // 显示数字123456
+        ui->lcdNumber_spe->setText(QString::number(dspeed, 'f', 2));   // 显示数字123456
     }
 }
 void TunnelDetection::cameraActionSlot()
@@ -2110,8 +2287,8 @@ void TunnelDetection::timerUpDateprogress()
     {
         ui->label_nmil->setText(QStringLiteral("GYK里程"));
         ui->label_spe->setText(QStringLiteral("GYK速度"));
-        ui->lcdNumber_nmil->display(QString::number(m_dmil_GYK_Cor, 'f', 3));
-        ui->lcdNumber_spe->display(m_dspeed_GYK);
+        ui->lcdNumber_nmil->setText(QString::number(m_dmil_GYK_Cor, 'f', 3));
+        ui->lcdNumber_spe->setText(QString::number(m_dspeed_GYK, 'g', 8));
     }
     else if (pSetMileageDlg->m_milMode == 1)
     {
@@ -2120,8 +2297,8 @@ void TunnelDetection::timerUpDateprogress()
         if (g_program_setInfor.ObjectType != QStringLiteral("无砟轨道"))
         {
             MILEAGEINFORSTRUCT ms = m_milDirect->GetMileageInfor();
-            ui->lcdNumber_nmil->display(QString::number(m_dmil_GYK_Cor, 'f', 2)); // 里程，单位是米
-            ui->lcdNumber_spe->display(QString::number(m_dspeed_GYK, 'f', 2));    // 速度,公里/小时
+            ui->lcdNumber_nmil->setText(QString::number(m_dmil_GYK_Cor, 'f', 2)); // 里程，单位是米
+            ui->lcdNumber_spe->setText(QString::number(m_dspeed_GYK, 'f', 2));    // 速度,公里/小时
         }
     }
 }
@@ -2137,7 +2314,7 @@ void TunnelDetection::timerUpDateGYKMilprogress()
     }
 
     QString tmp = QString::number(m_dmil_GYK, 'f', 3);
-    ui->lcdNumber_nmil->display(tmp);
+    ui->lcdNumber_nmil->setText(tmp);
     m_milDirect->SetZero();
 }
 void TunnelDetection::timerprogress_gykMil_accuracyprogress()
@@ -2206,8 +2383,11 @@ void TunnelDetection::timer_diskcapacity_progress()
     qint64 BFree = storage->bytesFree() / 1024 / 1024 / 1024;
     qint64 BTotal = storage->bytesTotal() / 1024 / 1024 / 1024;
 
-    QString strcontext = QString(QStringLiteral("%1盘，剩余%2GB，总量%3GB")).arg(strRootPath.left(1)).arg(BFree).arg(BTotal);
+    // 紧凑显示：C盘 123 / 456 GB（剩余 / 总量），完整说明放在悬浮提示里
+    QString strcontext = QString(QStringLiteral("%1盘 %2 / %3 GB")).arg(strRootPath.left(1)).arg(BFree).arg(BTotal);
     LineEdit_cunchu->setText(strcontext);
+    LineEdit_cunchu->setCursorPosition(0);
+    LineEdit_cunchu->setToolTip(QString(QStringLiteral("%1盘，剩余%2GB，总量%3GB")).arg(strRootPath.left(1)).arg(BFree).arg(BTotal));
 }
 
 /////连接相机/////////////////////////////////////////////////////////////////////
@@ -2320,7 +2500,7 @@ bool TunnelDetection::initCamera(int iSumNum)
             continue;
         else
             //	emit runThd_signals(i);
-            label_isConnect[i]->setText(QStringLiteral("已连接"));
+            ModernStyle::setChip(label_isConnect[i], QStringLiteral("已连接"), "ok");
         g_isConnect[i] = true;
 
 		// Config.xml 是手动参数的权威来源：各品牌相机连接后统一下发并回读。
@@ -2438,6 +2618,9 @@ void TunnelDetection::autoModelActionSlot()
     myflg = true;
     m_autoSaving = false;
     m_autoSkipCurrent = false;
+    m_autoGroupIndices.clear();
+    m_autoGroupNumbers.clear();
+    m_autoGroupNames.clear();
     m_tunnelAlarm.assign(gtunnel_ledger_struct.size(), QString());
     m_tunnelHandled.assign(gtunnel_ledger_struct.size(), 0);
     m_missBaselineDone = false;
@@ -2468,12 +2651,15 @@ void TunnelDetection::stopAutoModelActionSlot()
     if (!timerprogress_auto->isActive())
         return;
 
-    const bool inRange = (m_idx >= 0 && m_idx < static_cast<int>(gtunnel_ledger_struct.size()));
-    if (m_autoSaving)
+    const int activeAutoTunnel = m_autoGroupIndices.empty() ? m_idx : m_autoGroupIndices.front();
+    const bool inRange = (activeAutoTunnel >= 0 && activeAutoTunnel < static_cast<int>(gtunnel_ledger_struct.size()));
+    if (m_autoSaving || !m_autoGroupIndices.empty())
     {
         QString name;
         if (inRange)
-            name = gtunnel_ledger_struct.at(m_idx).tunnelNumber + gtunnel_ledger_struct.at(m_idx).tunnelName;
+            name = m_autoGroupIndices.size() > 1
+                       ? (m_autoGroupNumbers + QStringLiteral("-") + m_autoGroupNames)
+                       : (gtunnel_ledger_struct.at(activeAutoTunnel).tunnelNumber + gtunnel_ledger_struct.at(activeAutoTunnel).tunnelName);
         const QMessageBox::StandardButton answer = QMessageBox::question(
             this, QStringLiteral("停止自动模式"),
             QStringLiteral("当前正在自动存储：%1\n停止自动模式将同时结束本次存储并写入检测台账，确认停止吗？").arg(name),
@@ -2485,15 +2671,28 @@ void TunnelDetection::stopAutoModelActionSlot()
     // 先停定时器，避免停止过程中再次进入自动判断
     timerprogress_auto->stop();
 
-    if (m_autoSaving)
+    if (m_autoSaving || !m_autoGroupIndices.empty())
     {
-        const int idx = m_idx;
+        const int idx = activeAutoTunnel;
         const double mil = (g_program_setInfor.GYK0_or_COR1 == 1) ? m_dmil_GYK_Cor : m_dmil_GYK;
         if (idx >= 0 && idx < static_cast<int>(m_tunnelAlarm.size()))
             m_tunnelAlarm[idx] = QStringLiteral("操作员手动停止自动模式，本隧道可能未录完整");
-        auto_stop_acq_slots(idx, false); // 停止存储并写台账（不弹覆盖提示），内部清 m_autoSaving
-        if (idx >= 0 && idx < static_cast<int>(gtunnel_ledger_struct.size()))
+        auto_stop_acq_slots(idx, false); // 停止存储并写合并台账（不弹覆盖提示）
+        const std::vector<int> group = m_autoGroupIndices;
+        if (!group.empty())
+        {
+            for (int tunnelIdx : group)
+                if (tunnelIdx >= 0 && tunnelIdx < static_cast<int>(gtunnel_ledger_struct.size()))
+                    setAutoMilCell(gtunnel_ledger_struct.at(tunnelIdx).ixh - 1, icow_table_emil, mil, false);
+        }
+        else if (idx >= 0 && idx < static_cast<int>(gtunnel_ledger_struct.size()))
+        {
             setAutoMilCell(gtunnel_ledger_struct.at(idx).ixh - 1, icow_table_emil, mil, true);
+        }
+        m_autoGroupIndices.clear();
+        m_autoGroupNumbers.clear();
+        m_autoGroupNames.clear();
+        m_autoSkipCurrent = false;
     }
     renew_active_camera();
 
@@ -2503,6 +2702,9 @@ void TunnelDetection::stopAutoModelActionSlot()
     select_tunnel_flag = true;
     myflg = true;
     m_autoSkipCurrent = false;
+    m_autoGroupIndices.clear();
+    m_autoGroupNumbers.clear();
+    m_autoGroupNames.clear();
     m_exposureSessionAutomatic = false;
     m_idx = (g_program_setInfor.ObjectType == QStringLiteral("无砟轨道")) ? 0 : -1;
 
@@ -2716,7 +2918,7 @@ void TunnelDetection::raiseMileageAlarm(int idx, const QString& text)
         for (int j = 0; j < m_tableWidget_cow; ++j)
         {
             QTableWidgetItem *cell = ui->tableWidget->item(idx, j);
-            if (cell) cell->setBackground(QBrush(QColor(255, 140, 0)));
+            if (cell) cell->setBackground(QBrush(ModernStyle::rowAlarm()));
         }
         QTableWidgetItem *result = ui->tableWidget->item(idx, icow_table_result);
         if (result) result->setToolTip(stored);
@@ -2872,11 +3074,32 @@ bool TunnelDetection::writeCsv()
         if ((!gtunnel_ledger_struct.empty()) && (m_idx >= 0)) // 为了适配无砟轨道小车的检测台账，加了=0
         {
             tunnel_data_struct td = gtunnel_ledger_struct.at(m_idx);
+            QString tunnelNumber = td.tunnelNumber;
+            QString tunnelName = td.tunnelName;
+            if (m_autoGroupIndices.size() > 1)
+            {
+                tunnelNumber = m_autoGroupNumbers;
+                tunnelName = m_autoGroupNames;
+                const tunnel_data_struct& first = gtunnel_ledger_struct.at(m_autoGroupIndices.front());
+                const tunnel_data_struct& last = gtunnel_ledger_struct.at(m_autoGroupIndices.back());
+                td.tunnel_startMil = qMin(first.tunnel_startMil, last.tunnel_startMil);
+                td.tunnel_endMil = qMax(first.tunnel_endMil, last.tunnel_endMil);
+                td.tunnel_centreMil = (td.tunnel_startMil + td.tunnel_endMil) / 2.0;
+                td.tunnel_length = qRound(qAbs(td.tunnel_endMil - td.tunnel_startMil) * 1000.0);
+            }
             // 各工作通道数据量质检（此时 StopSave 已完成，统计已留存）
             QString remark = buildChannelSizeRemark();
-            if (m_idx >= 0 && m_idx < static_cast<int>(m_tunnelAlarm.size()) && !m_tunnelAlarm[m_idx].isEmpty())
+            QStringList mileageNotes;
+            const std::vector<int> remarkIndices = m_autoGroupIndices.empty()
+                                                       ? std::vector<int>{m_idx} : m_autoGroupIndices;
+            for (int tunnelIdx : remarkIndices)
             {
-                QString mileageNote = QStringLiteral("里程提示：") + m_tunnelAlarm[m_idx];
+                if (tunnelIdx >= 0 && tunnelIdx < static_cast<int>(m_tunnelAlarm.size()) && !m_tunnelAlarm[tunnelIdx].isEmpty())
+                    mileageNotes << (gtunnel_ledger_struct.at(tunnelIdx).tunnelNumber + QStringLiteral("：") + m_tunnelAlarm[tunnelIdx]);
+            }
+            if (!mileageNotes.isEmpty())
+            {
+                QString mileageNote = QStringLiteral("里程提示：") + mileageNotes.join(QStringLiteral("；"));
                 mileageNote.replace(QLatin1Char(','), QStringLiteral("，"));
                 mileageNote.replace(QLatin1Char('"'), QLatin1Char('\''));
                 mileageNote.replace(QLatin1Char('\r'), QLatin1Char(' '));
@@ -2884,7 +3107,7 @@ bool TunnelDetection::writeCsv()
                 remark += QStringLiteral("；") + mileageNote;
             }
             oneStream << td.ixh << "," << td.object_type << "," << td.bureau_name << "," << td.division_name << "," << td.lineName << "," << td.lineLevel << ","
-                      << td.section_name << "," << td.tunnelNumber << "," << td.tunnelName << "," << td.tunnelCode << "," << td.tunnelXingbie << ","
+                      << td.section_name << "," << tunnelNumber << "," << tunnelName << "," << td.tunnelCode << "," << td.tunnelXingbie << ","
                       << td.tunnelType << "," << QString::number(td.tunnel_startMil, 'f', 3) << "," << QString::number(td.tunnel_centreMil, 'f', 3) << ","
                       << QString::number(td.tunnel_endMil, 'f', 3) << "," << td.tunnel_length << "," << td.object_height << "," << td.equipment_name << "," << td.person_name << ","
                       << g_program_setInfor.CameraTotalNumber << "," << g_program_setInfor.ViewTotalNumber << "," << g_program_setInfor.CameraNumber << ","
@@ -2912,8 +3135,11 @@ bool TunnelDetection::writeCsv()
 // 只有 1 个有效通道时无法做通道间对比，如实注明；没有工作通道则注明未质检。
 QString TunnelDetection::buildChannelSizeRemark()
 {
-    const double kRatioLow = 0.80;    // 小于参考值的 80% 视为偏小
-    const double kRatioHigh = 1.20;   // 大于参考值的 120% 视为偏大
+    // 文件数据量质检独立使用此阈值，与相机曝光参数无关；默认上下浮动 5%。
+    const double lowPercent = std::clamp(g_program_setInfor.ChannelSizeRatioLowPercent, 0.0, 100.0);
+    const double highPercent = std::clamp(g_program_setInfor.ChannelSizeRatioHighPercent, 0.0, 100.0);
+    const double kRatioLow = 1.0 - lowPercent / 100.0;
+    const double kRatioHigh = 1.0 + highPercent / 100.0;
     const double kMinPacketDiff = 3;  // 且差距至少这么多包才报
     const double kGB = 1024.0 * 1024.0 * 1024.0;
     // 数据量显示：>=1GB 用 GB，否则用 MB（短隧道数据量小，避免显示成 0.1GB 看不出差别）
@@ -3211,10 +3437,11 @@ void TunnelDetection::timerUpDateAutoModeprogress()
                 if (save_start_flag == true && !manualBusy)
                 {
                     m_idx = i;
-                    get_active_camera(td);
+                    if (!prepareAutoTunnelGroup(i)) return;
                     qDebug() << "gyk:" << QString::number(m_dmil, 'f', 3) << "startMil:" << QString::number(td.tunnel_startMil, 'f', 3) << "juli:" << dmil_s1;
                     if (!auto_start_acq_slots(i)) return;
-                    setAutoMilCell(td.ixh - 1, icow_table_smil, m_dmil);
+                    for (int tunnelIdx : m_autoGroupIndices)
+                        setAutoMilCell(gtunnel_ledger_struct.at(tunnelIdx).ixh - 1, icow_table_smil, m_dmil);
                     save_start_flag = false;
                     save_stop_flag = true;
                 }
@@ -3229,12 +3456,13 @@ void TunnelDetection::timerUpDateAutoModeprogress()
                 if (save_start_flag == true && !manualBusy) // 假意味着正在存储
                 {
                     m_idx = i;
-                    get_active_camera(td);
+                    if (!prepareAutoTunnelGroup(i)) return;
                     qDebug() << "startMil:" << QString::number(td.tunnel_startMil, 'f', 3) << "gyk:" << QString::number(m_dmil, 'f', 3) << "endMil:" << QString::number(td.tunnel_endMil, 'f', 3);
                     if (!auto_start_acq_slots(i)) return;
                     save_start_flag = false;
                     save_stop_flag = true;
-                    setAutoMilCell(td.ixh - 1, icow_table_smil, m_dmil);
+                    for (int tunnelIdx : m_autoGroupIndices)
+                        setAutoMilCell(gtunnel_ledger_struct.at(tunnelIdx).ixh - 1, icow_table_smil, m_dmil);
                 }
             }
             // 出口判断
@@ -3249,13 +3477,16 @@ void TunnelDetection::timerUpDateAutoModeprogress()
                 {
                     // 停止存储
                     qDebug() << "endMil:" << QString::number(td.tunnel_endMil, 'f', 3) << "gyk:" << QString::number(m_dmil, 'f', 3) << "juli:" << dmil_e1;
-                    save_stop_flag = false;
-                    auto_stop_acq_slots(i);
-                    setAutoMilCell(td.ixh - 1, icow_table_emil, m_dmil, true);
-                    renew_active_camera();
-                    select_tunnel_flag = true; // 允许再次查找隧道
-                    save_start_flag = true;
-                    myflg = true;
+                    if (isAutoTunnelGroupLast(i))
+                    {
+                        save_stop_flag = false;
+                        finishAutoTunnelGroup(i, m_dmil);
+                    }
+                    else
+                    {
+                        qInfo() << "Keep automatic recording running between adjacent tunnels:"
+                                << td.tunnelNumber << td.tunnelName;
+                    }
                 }
             }
         }
@@ -3298,10 +3529,11 @@ void TunnelDetection::timerUpDateAutoModeprogress()
                 if (save_start_flag == true && !manualBusy)
                 {
                     m_idx = i;
-                    get_active_camera(td);
+                    if (!prepareAutoTunnelGroup(i)) return;
                     qDebug() << "gyk:" << QString::number(m_dmil, 'f', 3) << "startMil:" << QString::number(td.tunnel_endMil, 'f', 3) << "juli:" << dmil_s1;
                     if (!auto_start_acq_slots(i)) return;
-                    setAutoMilCell(td.ixh - 1, icow_table_smil, m_dmil);
+                    for (int tunnelIdx : m_autoGroupIndices)
+                        setAutoMilCell(gtunnel_ledger_struct.at(tunnelIdx).ixh - 1, icow_table_smil, m_dmil);
                     save_start_flag = false;
                     save_stop_flag = true;
                 }
@@ -3316,12 +3548,13 @@ void TunnelDetection::timerUpDateAutoModeprogress()
                 if (save_start_flag == true && !manualBusy) // 假意味着正在存储
                 {
                     m_idx = i;
-                    get_active_camera(td);
+                    if (!prepareAutoTunnelGroup(i)) return;
                     qDebug() << "endMil:" << QString::number(td.tunnel_endMil, 'f', 3) << "gyk:" << QString::number(m_dmil, 'f', 3) << "startMil:" << QString::number(td.tunnel_startMil, 'f', 3);
                     if (!auto_start_acq_slots(i)) return;
                     save_start_flag = false;
                     save_stop_flag = true;
-                    setAutoMilCell(td.ixh - 1, icow_table_smil, m_dmil);
+                    for (int tunnelIdx : m_autoGroupIndices)
+                        setAutoMilCell(gtunnel_ledger_struct.at(tunnelIdx).ixh - 1, icow_table_smil, m_dmil);
                 }
             }
             // 出口判断
@@ -3333,13 +3566,16 @@ void TunnelDetection::timerUpDateAutoModeprogress()
                 {
                     // 停止存储
                     qDebug() << "tunnel_startMil:" << QString::number(td.tunnel_startMil, 'f', 3) << "gyk:" << QString::number(m_dmil, 'f', 3) << "juli:" << dmil_e1;
-                    save_stop_flag = false;
-                    auto_stop_acq_slots(i);
-                    setAutoMilCell(td.ixh - 1, icow_table_emil, m_dmil, true);
-                    renew_active_camera();
-                    select_tunnel_flag = true; // 允许再次查找隧道
-                    save_start_flag = true;
-                    myflg = true;
+                    if (isAutoTunnelGroupLast(i))
+                    {
+                        save_stop_flag = false;
+                        finishAutoTunnelGroup(i, m_dmil);
+                    }
+                    else
+                    {
+                        qInfo() << "Keep automatic recording running between adjacent tunnels:"
+                                << td.tunnelNumber << td.tunnelName;
+                    }
                 }
             }
         }
@@ -3515,7 +3751,8 @@ void TunnelDetection::dealjuli()
                 tunnel_data_struct td = gtunnel_ledger_struct.at(i);
                 for (int j = 0; j < m_tableWidget_cow; j++)
                 {
-                    ui->tableWidget->item(i, j)->setBackground(QBrush(QColor(0, 255, 0)));
+                    if (auto *cell = ui->tableWidget->item(i, j))
+                        cell->setBackground(QBrush(isMileageAlarmRow(i) ? ModernStyle::rowAlarm() : QColor(0xD9, 0xEE, 0xDF)));
                 }
 
                 // 列表控件的滚动条自动跟随
@@ -3540,12 +3777,21 @@ void TunnelDetection::dealjuli()
                     strtext += QStringLiteral("（本机不采集）");
                 ui->tableWidget->item(i, icow_table_result)->setText(strtext);
             }
+            // 未检测行恢复默认底色；异常提示优先。
+            if (gtunnel_ledger_struct.at(i).status_flag != BEINGDETECTION &&
+                gtunnel_ledger_struct.at(i).status_flag != COMPLETEDETECTION)
+            {
+                for (int j = 0; j < m_tableWidget_cow; ++j)
+                    if (auto *cell = ui->tableWidget->item(i, j))
+                        cell->setBackground(isMileageAlarmRow(i) ? QBrush(ModernStyle::rowAlarm()) : QBrush());
+            }
             // 检测完成设置成浅黄色
             if (gtunnel_ledger_struct.at(i).status_flag == COMPLETEDETECTION)
             {
                 for (int j = 0; j < m_tableWidget_cow; j++)
                 {
-                    ui->tableWidget->item(i, j)->setBackground(QBrush(isMileageAlarmRow(i) ? QColor(255, 140, 0) : QColor(255, 255, 0)));
+                    if (auto *cell = ui->tableWidget->item(i, j))
+                        cell->setBackground(QBrush(isMileageAlarmRow(i) ? ModernStyle::rowAlarm() : QColor(0xFF, 0xF3, 0xCF)));
                 }
             }
         }
@@ -3560,7 +3806,8 @@ void TunnelDetection::dealjuli()
                 tunnel_data_struct td = gtunnel_ledger_struct.at(i);
                 for (int j = 0; j < m_tableWidget_cow; j++)
                 {
-                    ui->tableWidget->item(i, j)->setBackground(QBrush(QColor(0, 255, 0)));
+                    if (auto *cell = ui->tableWidget->item(i, j))
+                        cell->setBackground(QBrush(isMileageAlarmRow(i) ? ModernStyle::rowAlarm() : QColor(0xD9, 0xEE, 0xDF)));
                 }
 
                 // 列表控件的滚动条自动跟随
@@ -3585,17 +3832,132 @@ void TunnelDetection::dealjuli()
                     strtext += QStringLiteral("（本机不采集）");
                 ui->tableWidget->item(td.ixh - 1, icow_table_result)->setText(strtext);
             }
+            // 未检测行恢复默认底色；异常提示优先。
+            if (gtunnel_ledger_struct.at(i).status_flag != BEINGDETECTION &&
+                gtunnel_ledger_struct.at(i).status_flag != COMPLETEDETECTION)
+            {
+                for (int j = 0; j < m_tableWidget_cow; ++j)
+                    if (auto *cell = ui->tableWidget->item(i, j))
+                        cell->setBackground(isMileageAlarmRow(i) ? QBrush(ModernStyle::rowAlarm()) : QBrush());
+            }
             // 检测完成设置成浅黄色
             if (gtunnel_ledger_struct.at(i).status_flag == COMPLETEDETECTION)
             {
                 for (int j = 0; j < m_tableWidget_cow; j++)
                 {
-                    ui->tableWidget->item(i, j)->setBackground(QBrush(isMileageAlarmRow(i) ? QColor(255, 140, 0) : QColor(255, 255, 0)));
+                    if (auto *cell = ui->tableWidget->item(i, j))
+                        cell->setBackground(QBrush(isMileageAlarmRow(i) ? ModernStyle::rowAlarm() : QColor(0xFF, 0xF3, 0xCF)));
                 }
             }
         }
     }
 }
+// 根据相邻隧道的录制窗口是否重叠，建立一次连续录制组。
+// 两个窗口重叠的条件为：隧道净间隔 < rukouThreshold + chukouThreshold。
+bool TunnelDetection::prepareAutoTunnelGroup(int firstIdx)
+{
+    m_autoGroupIndices.clear();
+    m_autoGroupNumbers.clear();
+    m_autoGroupNames.clear();
+    if (firstIdx < 0 || firstIdx >= static_cast<int>(gtunnel_ledger_struct.size()))
+        return false;
+
+    const bool increasing = (m_strMilDir == QStringLiteral("增加"));
+    const int step = increasing ? 1 : -1;
+    const double mergeDistanceKm =
+        (static_cast<double>(g_program_setInfor.rukouThreshold) +
+         static_cast<double>(g_program_setInfor.chukouThreshold)) / 1000.0;
+
+    m_autoGroupIndices.push_back(firstIdx);
+    while (true)
+    {
+        const int currentIdx = m_autoGroupIndices.back();
+        const int nextIdx = currentIdx + step;
+        if (nextIdx < 0 || nextIdx >= static_cast<int>(gtunnel_ledger_struct.size()))
+            break;
+
+        const tunnel_data_struct& current = gtunnel_ledger_struct.at(currentIdx);
+        const tunnel_data_struct& next = gtunnel_ledger_struct.at(nextIdx);
+        if (current.object_type.trimmed() != QStringLiteral("隧道") ||
+            next.object_type.trimmed() != QStringLiteral("隧道"))
+            break;
+        const double gapKm = increasing
+                                 ? (next.tunnel_startMil - current.tunnel_endMil)
+                                 : (current.tunnel_startMil - next.tunnel_endMil);
+        // 用米比较并留极小浮点容差，避免理论上恰好80m被浮点误差算成79.999...m。
+        const double gapMeters = gapKm * 1000.0;
+        const double mergeDistanceMeters = mergeDistanceKm * 1000.0;
+        if (gapMeters >= mergeDistanceMeters - 1e-6)
+            break; // 等于阈值时不合并；只有严格小于两个提前量之和才合并。
+        m_autoGroupIndices.push_back(nextIdx);
+    }
+
+    // 合并组内相机取并集，确保相邻隧道工作相机配置不同时也不会漏采。
+    QStringList numbers;
+    QStringList names;
+    std::vector<bool> unionWork(static_cast<size_t>(g_program_setInfor.CameraNumber), false);
+    bool allResolved = true;
+    bool anyConfiguredCamera = false;
+    bool allCameraNamesValid = true;
+    for (int tunnelIdx : m_autoGroupIndices)
+    {
+        const tunnel_data_struct& td = gtunnel_ledger_struct.at(tunnelIdx);
+        numbers << td.tunnelNumber;
+        names << td.tunnelName;
+        get_active_camera(td);
+        allResolved = allResolved && m_mapResolved;
+        anyConfiguredCamera = anyConfiguredCamera || m_mapAnyOn;
+        allCameraNamesValid = allCameraNamesValid && m_mapNameParseOk;
+        for (int camera = 0; camera < g_program_setInfor.CameraNumber; ++camera)
+            if (g_cameraInfor[camera].isWork == 1)
+                unionWork[static_cast<size_t>(camera)] = true;
+    }
+    renew_active_camera();
+    for (int camera = 0; camera < g_program_setInfor.CameraNumber; ++camera)
+        g_cameraInfor[camera].isWork = unionWork[static_cast<size_t>(camera)] ? 1 : 0;
+
+    m_mapResolved = allResolved;
+    m_mapAnyOn = anyConfiguredCamera;
+    m_mapNameParseOk = allCameraNamesValid;
+    m_autoGroupNumbers = numbers.join(QStringLiteral("-"));
+    m_autoGroupNames = names.join(QStringLiteral("-"));
+    m_idx = firstIdx;
+    qInfo() << "Automatic tunnel recording group size:" << m_autoGroupIndices.size()
+            << m_autoGroupNumbers << m_autoGroupNames
+            << "merge distance(m):" << mergeDistanceKm * 1000.0;
+    return true;
+}
+
+bool TunnelDetection::isAutoTunnelGroupLast(int tunnelIdx) const
+{
+    return m_autoGroupIndices.empty() || m_autoGroupIndices.back() == tunnelIdx;
+}
+
+void TunnelDetection::finishAutoTunnelGroup(int endTunnelIdx, double endMileage)
+{
+    const std::vector<int> group = m_autoGroupIndices;
+    if (m_autoSaving)
+        auto_stop_acq_slots(group.empty() ? m_idx : group.front(), true);
+
+    for (int tunnelIdx : group)
+    {
+        if (tunnelIdx >= 0 && tunnelIdx < static_cast<int>(gtunnel_ledger_struct.size()))
+            setAutoMilCell(gtunnel_ledger_struct.at(tunnelIdx).ixh - 1, icow_table_emil, endMileage, false);
+    }
+    if (group.empty() && endTunnelIdx >= 0 && endTunnelIdx < static_cast<int>(gtunnel_ledger_struct.size()))
+        setAutoMilCell(gtunnel_ledger_struct.at(endTunnelIdx).ixh - 1, icow_table_emil, endMileage, false);
+
+    renew_active_camera();
+    m_autoSkipCurrent = false;
+    m_autoGroupIndices.clear();
+    m_autoGroupNumbers.clear();
+    m_autoGroupNames.clear();
+    select_tunnel_flag = true;
+    save_start_flag = true;
+    save_stop_flag = false;
+    myflg = true;
+}
+
 bool TunnelDetection::auto_start_acq_slots(int idx)
 {
     m_idx = idx;
@@ -3613,16 +3975,20 @@ bool TunnelDetection::auto_start_acq_slots(int idx)
     {
         m_autoSaving = false;
         m_autoSkipCurrent = true;
-        if (idx >= 0 && idx < static_cast<int>(m_tunnelHandled.size())) m_tunnelHandled[idx] = 1;
-        statusbar->showMessage(QStringLiteral("隧道 %1 %2：本机无工作相机（由另一台电脑采集），本机跳过，自动模式继续")
-                                   .arg(td.tunnelNumber, td.tunnelName));
+        for (int tunnelIdx : m_autoGroupIndices)
+            if (tunnelIdx >= 0 && tunnelIdx < static_cast<int>(m_tunnelHandled.size())) m_tunnelHandled[tunnelIdx] = 1;
+        const QString skippedName = m_autoGroupNames.isEmpty() ? td.tunnelName : m_autoGroupNames;
+        statusbar->showMessage(QStringLiteral("隧道 %1：本机无工作相机（由另一台电脑采集），本机跳过，自动模式继续")
+                                   .arg(skippedName));
         qInfo() << "Automatic acquisition skipped on this machine (no local work camera):"
                 << td.tunnelNumber << td.tunnelName;
         return true;
     }
 
     m_autoSkipCurrent = false;
-    if (!startSaveImage(td.tunnelNumber, td.tunnelName))
+    const QString saveNumber = m_autoGroupNumbers.isEmpty() ? td.tunnelNumber : m_autoGroupNumbers;
+    const QString saveName = m_autoGroupNames.isEmpty() ? td.tunnelName : m_autoGroupNames;
+    if (!startSaveImage(saveNumber, saveName))
     {
         failAutomaticAcquisition(idx, statusbar->currentMessage());
         return false;
@@ -3630,7 +3996,8 @@ bool TunnelDetection::auto_start_acq_slots(int idx)
     m_autoSaving = true;
     m_autoStartMil = currentMileage();
     m_autoStartResync = m_gykResyncTotal;
-    if (idx >= 0 && idx < static_cast<int>(m_tunnelHandled.size())) m_tunnelHandled[idx] = 1;
+    for (int tunnelIdx : m_autoGroupIndices)
+        if (tunnelIdx >= 0 && tunnelIdx < static_cast<int>(m_tunnelHandled.size())) m_tunnelHandled[tunnelIdx] = 1;
     return true;
 }
 void TunnelDetection::failAutomaticAcquisition(int tunnelIndex, const QString& error)
@@ -3639,6 +4006,9 @@ void TunnelDetection::failAutomaticAcquisition(int tunnelIndex, const QString& e
     stopSaveImage();
     m_autoSaving = false;
     m_autoSkipCurrent = false;
+    m_autoGroupIndices.clear();
+    m_autoGroupNumbers.clear();
+    m_autoGroupNames.clear();
     m_exposureSessionAutomatic = false;
     updateAcqActionStates();
     save_start_flag = true;
@@ -3646,7 +4016,7 @@ void TunnelDetection::failAutomaticAcquisition(int tunnelIndex, const QString& e
     for (int column = 0; column < m_tableWidget_cow; ++column)
     {
         QTableWidgetItem* item = ui->tableWidget->item(tunnelIndex, column);
-        if (item) item->setBackground(QBrush(QColor(255, 190, 100)));
+        if (item) item->setBackground(QBrush(ModernStyle::rowAlarm()));
     }
     QTableWidgetItem* result = ui->tableWidget->item(tunnelIndex, icow_table_result);
     if (result)
@@ -3665,8 +4035,21 @@ void TunnelDetection::auto_stop_acq_slots(int idx, bool checkCoverage)
         return;
     }
     // 先对比实际存储里程范围与台账隧道范围（必须在写台账行之前，提示会写入“数据备注”）
+    if (!m_autoGroupIndices.empty())
+        m_idx = m_autoGroupIndices.front(); // 合并台账以组内第一座隧道为主，避免表格选择改变记录归属。
     if (checkCoverage)
-        evaluateCoverage(idx, m_autoStartMil, currentMileage(), m_autoStartResync);
+    {
+        const double endMil = currentMileage();
+        if (!m_autoGroupIndices.empty())
+        {
+            for (int tunnelIdx : m_autoGroupIndices)
+                evaluateCoverage(tunnelIdx, m_autoStartMil, endMil, m_autoStartResync);
+        }
+        else
+        {
+            evaluateCoverage(idx, m_autoStartMil, endMil, m_autoStartResync);
+        }
+    }
     stopSaveImage();
 
     // 写一行csv
@@ -3719,6 +4102,9 @@ void TunnelDetection::disConnect()
     {
         MV_CC_Finalize();
     }
+    // 状态胶囊复位为“未连接”
+    for (int i = 0; i < g_program_setInfor.CameraNumber; i++)
+        ModernStyle::setChip(label_isConnect[i], QStringLiteral("未连接"), "warn");
 }
 //////图像数据存储////////////////////////////////////////////////////////////////////
 void TunnelDetection::updateAutoExposureContext()
@@ -3726,6 +4112,7 @@ void TunnelDetection::updateAutoExposureContext()
     TunnelExposureContext context;
     context.session = m_exposureSession;
     context.cameraMask = m_exposureCameraMask;
+    context.sessionActive = m_exposureSessionActive;
     if (g_program_setInfor.ObjectType != QStringLiteral("隧道"))
     {
         // 无砟轨道等连续采集任务沿用原有自动亮度行为。
@@ -3746,7 +4133,7 @@ void TunnelDetection::updateAutoExposureContext()
                 // 自动曝光只在“洞内有效区间”调整：入口后 AutoExposureEnterM 米开始，出口前 AutoExposureExitM 米停止。
                 // 收缩区间之外（洞外、洞口附近、存储提前量/延后量覆盖的洞外段）为 Hold 阶段，不调整曝光，
                 // 避免GYK里程偏前时在洞外全黑画面里把曝光一路拉高，导致刚进洞2-3秒过曝。
-                // 进入/离开有效区间时，QShowThd 会预置“洞内记忆曝光”（首次为Config基准）。
+                // 切换有效区间时只改变自动调节门控，不回写旧曝光/增益。
                 const double enterKm = std::max(0, g_program_setInfor.AutoExposureEnterM) / 1000.0;
                 const double exitKm = std::max(0, g_program_setInfor.AutoExposureExitM) / 1000.0;
                 double lo = tunnel.tunnel_startMil; // 小里程端
@@ -3756,9 +4143,9 @@ void TunnelDetection::updateAutoExposureContext()
                 if (hi > lo)
                 {
                     // 把隧道区间向内收缩后交给原有判断；区间外的阶段沿用原逻辑（不调整曝光）
-                    context.phase = tunnelExposurePhase(mileage, lo, hi, increasing);
+                    context.phase = tunnelExposurePhase(mileage, lo, hi, increasing, 0.0);
                 }
-                // 否则：隧道太短（不足入口+出口偏移之和），整条隧道不自动调整（Hold），使用会话开始时预置的曝光
+                // 否则：隧道太短（不足入口+出口偏移之和），整条隧道不自动调整（Hold），保持当前曝光/增益
             }
         }
         else
@@ -3891,7 +4278,7 @@ void TunnelDetection::startAcqActionSlot()
             if (m_pCamera[i] != NULL && g_isSave[i].load())
             {
                 m_pCamera[i]->StartAcquisition();
-                label_isSave[i]->setText(QStringLiteral("等待数据"));
+                ModernStyle::setChip(label_isSave[i], QStringLiteral("等待数据"), "wait");
             }
         }
     }
@@ -4027,7 +4414,7 @@ bool TunnelDetection::startSaveImage(QString sdNumber, QString sdName)
         if (g_cameraInfor[i].isWork == 1 && m_pCamera[i] != NULL && g_isSave[i].load())
         {
             m_pCamera[i]->StartAcquisition();
-            label_isSave[i]->setText(QStringLiteral("等待数据"));
+            ModernStyle::setChip(label_isSave[i], QStringLiteral("等待数据"), "wait");
         }
     }
     qInfo() << "Automatic acquisition started:" << sdNumber << sdName
@@ -4175,12 +4562,12 @@ void TunnelDetection::viewHelpActionSlot()
 void TunnelDetection::save_thread_slots(int iChlV)
 {
     if (g_isSave[iChlV].load())
-        label_isSave[iChlV]->setText(QStringLiteral("正在存储"));
+        ModernStyle::setChip(label_isSave[iChlV], QStringLiteral("正在存储"), "saving");
 }
 void TunnelDetection::stop_save_thread_slots(int iChlV)
 {
     if (!g_isSave[iChlV].load() && label_isSave[iChlV]->text() != QStringLiteral("存储失败"))
-        label_isSave[iChlV]->setText(QStringLiteral("停止存储"));
+        ModernStyle::setChip(label_isSave[iChlV], QStringLiteral("停止存储"), "idle");
 }
 bool TunnelDetection::eventFilter(QObject *watched, QEvent *event)
 {
@@ -4213,7 +4600,7 @@ void TunnelDetection::save_error_slots(int iChlV, QString error)
         updateAutoExposureContext();
     }
     if (iChlV >= 0 && iChlV < MAXCAMNUM && label_isSave[iChlV] != NULL)
-        label_isSave[iChlV]->setText(QStringLiteral("存储失败"));
+        ModernStyle::setChip(label_isSave[iChlV], QStringLiteral("存储失败"), "error");
     statusbar->showMessage(QStringLiteral("通道 %1 存储失败：%2").arg(iChlV + 1).arg(error));
     qCritical() << "Storage failure channel" << (iChlV + 1) << error;
     if (timerprogress_auto->isActive() && m_autoSaving && !save_start_flag &&

@@ -21,6 +21,8 @@ private:
 	double kp_;
 	double ki_;
 	double integral_error_;
+	int dark_count_ = 0;
+	int release_count_ = 0;
 	double max_step_ratio_;
 	double trim_fraction_;
 	int sample_stride_;
@@ -30,7 +32,7 @@ private:
 		int image_height, int image_width, int channels) const;
 
 public:
-	AutoExposureController(double minBrightness = 75.0, double maxBrightness = 175.0,
+	AutoExposureController(double minBrightness = 60.0, double maxBrightness = 120.0,
 		double kp = 0.35, double ki = 0.02);
 
 	void configure(double minBrightness, double maxBrightness,

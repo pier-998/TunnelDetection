@@ -7,6 +7,8 @@
 #include "QMilThd.h"
 #include <memory>
 
+class QPushButton;
+
 namespace Ui {
 class QSetLightDlg;
 }
@@ -56,6 +58,8 @@ private:
     int m_coverDurationMs = 0;
     QTimer* m_coverTimer = nullptr;
     QLabel* m_controlStatus = nullptr;
+    QPushButton *m_lightOn[MAXCAMNUM] = {};
+    QPushButton *m_lightOff[MAXCAMNUM] = {};
     bool ensureOutputReady();
     bool updateOutput(unsigned char setBits, unsigned char clearBits, const QString& action);
     void setCameraLights(unsigned char mask, bool on);
@@ -63,6 +67,7 @@ private:
     void advanceCover();
     void finishCover(const QString& error = QString());
     void showControlError(const QString& action, const QString& error);
+    void setControlStatus(const QString& text, const char* state);
     Ui::QSetLightDlg *ui;
 };
 

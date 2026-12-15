@@ -234,6 +234,12 @@ public:
 
  private:
      void failAutomaticAcquisition(int tunnelIndex, const QString& error);
+     bool prepareAutoTunnelGroup(int firstIdx);
+     bool isAutoTunnelGroupLast(int tunnelIdx) const;
+     void finishAutoTunnelGroup(int endTunnelIdx, double endMileage);
+     std::vector<int> m_autoGroupIndices; // 本次连续录制包含的隧道索引（按行车顺序）
+     QString m_autoGroupNumbers;          // 合并后的隧道编号，用“-”连接
+     QString m_autoGroupNames;            // 合并后的隧道名称，用“-”连接
      // ---- 自动/手动采集状态与菜单、工具栏联动 ----
      void updateAcqActionStates();   // 按当前状态启用/置灰 自动模式/停止自动/开始采集/停止采集
      void setAutoMilCell(int row, int col, double mil, bool resetSkip = false); // 台账表里程列（本机不采集时显示提示）
