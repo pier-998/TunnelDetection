@@ -2,6 +2,8 @@
 #include <QElapsedTimer>
 #include "TunnelAutomation.h"
 #include <QPointer>
+#include <QMap>
+#include <QStringList>
 #include "ui_TunnelDetection.h"
 #include "Globals.h"
 #include "QSimpleLed.h"
@@ -235,6 +237,22 @@ public:
 
  private:
      QAction* m_runtimeAction = nullptr;
+     QAction* m_slopeAction = nullptr;
+     QAction* m_barrierAction = nullptr;
+     QMap<QString, QAction*> m_removeActions;
+     QMap<QString, std::vector<tunnel_data_struct>> m_ledgers;
+     QMap<QString, QString> m_ledgerPaths;
+     QStringList m_lastLedgers;
+     void chooseLedgers(const QString& type);
+     void loadLedgers(const QStringList& files, const QString& expectedType);
+     void rebuildLedgers();
+     void removeLedger(const QString& type);
+     int m_groupExit = -1;
+     int m_groupLast = -1;
+     std::vector<char> m_localRecording; // 该行是否有本机相机，混合组也逐项记录
+     bool localRecording(int i) const {
+         return i >= 0 && i < static_cast<int>(m_localRecording.size()) && m_localRecording[i] != 0;
+     }
      bool m_detectionComplete = false; // 仅当前任务正常结束可置位，不保存到 ini
      QPointer<QMessageBox> m_completionBox;
      bool m_closeInProgress = false;
@@ -243,7 +261,7 @@ public:
      bool m_equipmentEnabled = false;
      TunnelAutomation::Approach m_approach;
      TunnelAutomation::Route route() const;
-     void afterRecordedGroup(int last, double km, qint64 closeMs);
+     void afterRecordedGroup(int last, int exitRow, double km, qint64 closeMs);
      void finishAutomaticRun(bool lastRecorded, double km);
      void editRuntimeConfig();
      void failAutomaticAcquisition(int tunnelIndex, const QString& error);
