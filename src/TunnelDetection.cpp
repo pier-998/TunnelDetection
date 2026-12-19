@@ -89,7 +89,7 @@ TunnelDetection::TunnelDetection(QWidget* parent)
 {
     ui->setupUi(this);
 
-    setWindowTitle(QStringLiteral("隧道图像采集程序V2.12"));
+    setWindowTitle(QStringLiteral("隧道图像采集程序V2.13"));
     setWindowIcon(QIcon(":/images/app.png"));
     setStyleSheet(ModernStyle::sheet() + QStringLiteral(R"QSS(
 QMainWindow#TunnelDetection QToolBar {
