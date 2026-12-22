@@ -91,9 +91,26 @@ void QShowThd::pauseThd()
 }
 void QShowThd::setAutoExposureContext(const TunnelExposureContext& context)
 {
-	std::lock_guard<std::mutex> lock(m_exposureContextMutex);
-	m_requestedExposureContext = context;
+    std::lock_guard<std::mutex> lock(m_exposureContextMutex);
+    const auto now = std::chrono::steady_clock::now();
+    const bool expired = m_requestedExposureContext.tunnelRow >= 0 &&
+        now - m_exposureRefresh >= TunnelExposureContext::refreshLimit;
+    m_exposureRefresh = now;
+    if (!expired && context.sameGate(m_requestedExposureContext)) return;
+    const auto revision = m_requestedExposureContext.revision + 1;
+    m_requestedExposureContext = context;
+    m_requestedExposureContext.revision = revision;
 }
+
+// 调用者持有 m_exposureContextMutex。若界面长时间没有刷新自动窗口，暂停调光。
+bool QShowThd::exposurePacketCurrent() const
+{
+    return g_autoBrightnessEnabled.load() &&
+           m_requestedExposureContext.revision == m_activeExposureContext.revision &&
+           (m_activeExposureContext.tunnelRow < 0 ||
+            std::chrono::steady_clock::now() - m_exposureRefresh < TunnelExposureContext::refreshLimit);
+}
+
 void QShowThd::genOrgJpgFun(QShowThd* pParameter)
 {
 	pParameter->sub_genOrgJpgFun();
@@ -394,53 +411,47 @@ bool QShowThd::saveAutoExposureConfig(unsigned cameraMask)
 
 void QShowThd::syncAutoExposureContext()
 {
-	TunnelExposureContext context;
-	{
-		std::lock_guard<std::mutex> lock(m_exposureContextMutex);
-		context = m_requestedExposureContext;
-	}
-	if (m_exposureContextInitialized && context.phase == m_activeExposureContext.phase &&
-		context.cameraMask == m_activeExposureContext.cameraMask &&
-		context.session == m_activeExposureContext.session &&
-		context.sessionActive == m_activeExposureContext.sessionActive)
-		return;
+    TunnelExposureContext context;
+    {
+        std::lock_guard<std::mutex> lock(m_exposureContextMutex);
+        context = m_requestedExposureContext;
+    }
+    if (m_exposureContextInitialized && context.revision == m_activeExposureContext.revision)
+        return;
 
-	// 同一隧道会话从洞内有效调节区间进入洞外 Hold 时，只保存一次本次最终值。
-	// 新会话初始化、洞内入口切换、相机掩码变化均不触发出洞保存。
-	const bool tunnelExit = m_exposureContextInitialized &&
-		context.session == m_activeExposureContext.session &&
-		context.sessionActive && m_activeExposureContext.sessionActive &&
-		context.phase == TunnelExposurePhase::Hold &&
-		(m_activeExposureContext.phase == TunnelExposurePhase::Learn ||
-		 m_activeExposureContext.phase == TunnelExposurePhase::Adjust);
-	if (tunnelExit && !saveAutoExposureConfig(m_activeExposureContext.cameraMask))
-		qWarning() << QStringLiteral("自动曝光出隧道：Config.xml 保存失败，本次不会在同一出隧道事件中重复写入");
+    // 里程跳变或显示线程繁忙时，可能直接从 A 洞读到 B 洞，错过中间的 Hold。
+    // 在消费 B 洞图像前结束 A 洞调光，只保存 A 洞有资格调节的通道。
+    const auto& old = m_activeExposureContext;
+    if (m_exposureContextInitialized && old.exitsTo(context) &&
+        !saveAutoExposureConfig(old.cameraMask))
+        qWarning() << QStringLiteral("出洞时未能保存曝光和增益，隧道行") << old.tunnelRow + 1;
 
-	for (int i = 0; i < g_program_setInfor.CameraNumber; ++i)
-	{
-		if (!m_autoReady[i])
-			continue;
-		const bool adjusts = context.adjusts(i);
-		const bool wasAdjusting = m_exposureContextInitialized && m_activeExposureContext.adjusts(i);
-		const bool newSession = !m_exposureContextInitialized ||
-			context.session != m_activeExposureContext.session;
-		const bool continuousChanged = (context.phase == TunnelExposurePhase::Continuous) !=
-			(m_activeExposureContext.phase == TunnelExposurePhase::Continuous);
-		if (newSession || adjusts != wasAdjusting || continuousChanged)
-		{
-			m_aec[i].reset();
-			m_aeCounter[i] = 0;
-			m_aeWarmupPackets[i] = adjusts && context.phase != TunnelExposurePhase::Continuous ? 2 : 0;
-			// 不再预置旧值：相机始终保持最新的有效曝光与增益。
-		}
-	}
-	m_activeExposureContext = context;
-	m_exposureContextInitialized = true;
-	const char* phaseName = context.phase == TunnelExposurePhase::Hold ? "洞外保持" :
-		context.phase == TunnelExposurePhase::Adjust ? "洞口调节" :
-		context.phase == TunnelExposurePhase::Learn ? "洞内自动调节" : "连续自动亮度";
-	qInfo() << QStringLiteral("自动亮度阶段") << QString::fromUtf8(phaseName)
-		<< QStringLiteral("会话") << context.session << QStringLiteral("通道掩码") << context.cameraMask;
+    for (int i = 0; i < g_program_setInfor.CameraNumber; ++i)
+    {
+        if (!m_autoReady[i]) continue;
+        const bool adjusts = context.adjusts(i);
+        const bool windowChanged = !m_exposureContextInitialized ||
+            old.session != context.session || old.tunnelRow != context.tunnelRow ||
+            old.adjusts(i) != adjusts || old.phase != context.phase ||
+            (old.sameGate(context) && old.revision != context.revision);
+        if (windowChanged)
+        {
+            // 只重置反馈控制器和测光计数，不改相机当前已生效的曝光/增益。
+            m_aec[i].reset();
+            m_aeCounter[i] = 0;
+            m_aeHoldLogCounter[i] = 0;
+            m_aeWarmupPackets[i] = adjusts && context.phase != TunnelExposurePhase::Continuous ? 2 : 0;
+        }
+    }
+    m_activeExposureContext = context;
+    m_exposureContextInitialized = true;
+    const char* phaseName = context.phase == TunnelExposurePhase::Hold ? "洞外保持" :
+        context.phase == TunnelExposurePhase::Adjust ? "洞口调节" :
+        context.phase == TunnelExposurePhase::Learn ? "洞内自动调节" : "连续自动亮度";
+    qInfo() << QStringLiteral("自动亮度阶段") << QString::fromUtf8(phaseName)
+            << QStringLiteral("录制会话") << context.session
+            << QStringLiteral("调光台账行（0 表示无自动窗口）") << context.tunnelRow + 1
+            << QStringLiteral("通道掩码") << context.cameraMask;
 }
 
 void QShowThd::updateAutoBrightness()
@@ -451,7 +462,12 @@ void QShowThd::updateAutoBrightness()
 			continue;
 		if (!m_activeExposureContext.adjusts(i))
 			continue;
-		// 显示队列最多两包；入洞/调节区间切换后先让旧图和跨边界拼图通过显示与存储，
+        // 读图期间如已出洞或跨洞，丢弃本轮测光资格，图像照常显示和存储。
+        {
+            std::lock_guard<std::mutex> lock(m_exposureContextMutex);
+            if (!exposurePacketCurrent()) return;
+        }
+        // 入洞/调节区间切换后先让旧图和跨边界拼图通过显示与存储，
 		// 不用它们测光，防止刚入洞又被排队的洞外暗画面推高曝光。
 		if (m_aeWarmupPackets[i] > 0)
 		{
@@ -477,7 +493,11 @@ void QShowThd::updateAutoBrightness()
 		bool setOk = true;
 		if (adjustment.changed)
 		{
-			const bool exposureChanged = std::abs(adjustment.exposure - m_currentExposure[i]) > 0.0001;
+            // 计算亮度期间主线程可能已经切换到 Hold。将最后一次检查与本次参数
+            // 写入放在同一临界区，避免发布新窗口之后继续下发旧洞的调节结果。
+            std::lock_guard<std::mutex> commit(m_exposureContextMutex);
+            if (!exposurePacketCurrent()) return;
+            const bool exposureChanged = std::abs(adjustment.exposure - m_currentExposure[i]) > 0.0001;
 			const bool gainChanged = std::abs(adjustment.gain - m_currentGain[i]) > 0.0001;
 			// 变暗时先降增益；增亮时先加曝光。两种情况下都减少瞬时过曝风险。
 			if (adjustment.gain < m_currentGain[i])

@@ -89,7 +89,7 @@ TunnelDetection::TunnelDetection(QWidget* parent)
 {
     ui->setupUi(this);
 
-    setWindowTitle(QStringLiteral("隧道图像采集程序V2.13"));
+    setWindowTitle(QStringLiteral("隧道图像采集程序V2.131"));
     setWindowIcon(QIcon(":/images/app.png"));
     setStyleSheet(ModernStyle::sheet() + QStringLiteral(R"QSS(
 QMainWindow#TunnelDetection QToolBar {
@@ -1883,6 +1883,9 @@ void TunnelDetection::Mil_over_slots(QString ss, QString ee)
 }
 void TunnelDetection::Mil_time_slots(double dmil, double dspeed)
 {
+    // 修正里程刚刷新就发布门控，不等下一次 100 ms 轮询。
+    if (m_exposureSessionActive && m_exposureSessionAutomatic)
+        updateAutoExposureContext();
     if (g_program_setInfor.ObjectType == QStringLiteral("无砟轨道"))
     {
         const MILEAGEINFORSTRUCT ms = m_milDirect->GetMileageInfor();
@@ -2149,6 +2152,7 @@ void TunnelDetection::readData()
         responseData.clear();
         //	serialPort->clear(); //清空缓存区
         if (milOk) m_milDirect->SetZero(); // 丢弃帧不清零脉冲，修正里程继续基于上次有效GYK累加
+        if (milOk && m_exposureSessionActive && m_exposureSessionAutomatic) updateAutoExposureContext();
     }
 }
 void TunnelDetection::gyk_readData()
@@ -2273,6 +2277,7 @@ void TunnelDetection::gyk_readData()
                 m_dmil_GYK_his = m_dmil_GYK;
                 m_dspeed_GYK = spd; // 跳变帧的速度同样不采纳
                 m_milDirect->SetZero(); // 丢弃帧不清零脉冲，修正里程继续基于上次有效GYK累加
+                if (m_exposureSessionActive && m_exposureSessionAutomatic) updateAutoExposureContext();
             }
         }
         else if (nb == 0x02) // 帧内又出现帧头：上一帧不完整，丢弃，从这里重新开始
@@ -2337,6 +2342,7 @@ void TunnelDetection::timerUpDateGYKMilprogress()
     QString tmp = QString::number(m_dmil_GYK, 'f', 3);
     ui->lcdNumber_nmil->setText(tmp);
     m_milDirect->SetZero();
+    if (m_exposureSessionActive && m_exposureSessionAutomatic) updateAutoExposureContext();
 }
 void TunnelDetection::timerprogress_gykMil_accuracyprogress()
 {
@@ -3551,6 +3557,7 @@ void TunnelDetection::dealjuli()
 bool TunnelDetection::prepareAutoTunnelGroup(int firstIdx)
 {
     m_autoGroupIndices.clear();
+    m_autoExposureWindows.clear();
     m_autoGroupNumbers.clear();
     m_autoGroupNames.clear();
     if (firstIdx < 0 || firstIdx >= static_cast<int>(gtunnel_ledger_struct.size()))
@@ -3575,17 +3582,21 @@ bool TunnelDetection::prepareAutoTunnelGroup(int firstIdx)
         numbers << td.tunnelNumber;
         names << td.tunnelName;
         get_active_camera(td);
+        // 在合并 isWork 之前拍下本洞的相机，不能把邻洞、边坡或声屏障的相机带进来。
+        unsigned tunnelMask = 0;
         allResolved = allResolved && m_mapResolved &&
                       (m_mapAnyOn || td.object_type == QStringLiteral("声屏障"));
         anyConfiguredCamera = anyConfiguredCamera || m_mapAnyOn;
         allCameraNamesValid = allCameraNamesValid && m_mapNameParseOk;
         m_localRecording.at(tunnelIdx) = 0;
         for (int camera = 0; camera < g_program_setInfor.CameraNumber; ++camera) {
-            if (g_cameraInfor[camera].isWork == 1) {
-                unionWork[static_cast<size_t>(camera)] = true;
-                m_localRecording.at(tunnelIdx) = 1;
-            }
+            if (g_cameraInfor[camera].isWork != 1) continue;
+            unionWork[static_cast<size_t>(camera)] = true;
+            m_localRecording.at(tunnelIdx) = 1;
+            if (camera < 32) tunnelMask |= 1u << camera;
         }
+        if (tunnelMask && td.object_type.trimmed() == QStringLiteral("隧道"))
+            m_autoExposureWindows.push_back({tunnelIdx, td.tunnel_startMil, td.tunnel_endMil, tunnelMask});
     }
     renew_active_camera();
     for (int camera = 0; camera < g_program_setInfor.CameraNumber; ++camera)
@@ -3801,43 +3812,48 @@ void TunnelDetection::updateAutoExposureContext()
     context.session = m_exposureSession;
     context.cameraMask = m_exposureCameraMask;
     context.sessionActive = m_exposureSessionActive;
-    if (g_program_setInfor.ObjectType != QStringLiteral("隧道"))
+    if (g_program_setInfor.ObjectType.trimmed() != QStringLiteral("隧道"))
     {
-        // 无砟轨道等连续采集任务沿用原有自动亮度行为。
         context.phase = TunnelExposurePhase::Continuous;
     }
-    else if (m_exposureSessionActive)
+    else if (m_exposureSessionActive && !m_exposureSessionAutomatic)
     {
-        if (m_exposureSessionAutomatic)
+        // 手动录制仍由操作者控制调光起止。
+        context.phase = TunnelExposurePhase::Learn;
+    }
+    else if (m_exposureSessionActive && timerprogress_auto->isActive() &&
+             !m_autoGroupIndices.empty() &&
+             (m_strMilDir == QStringLiteral("增加") || m_strMilDir == QStringLiteral("减小")))
+    {
+        const auto& p = g_program_setInfor;
+        const double km = currentMileage();
+        const bool increasing = m_strMilDir == QStringLiteral("增加");
+        const bool merged = m_autoGroupIndices.size() > 1;
+        if (merged && ((!p.DebugTimmerSwitch && !m_gykHasBase) ||
+                       (p.big_mil_onoff == 1 && (km < 0.0 || km > p.mil_threshold))))
         {
-            if (timerprogress_auto->isActive() && m_idx >= 0 &&
-                m_idx < static_cast<int>(gtunnel_ledger_struct.size()) &&
-                (m_strMilDir == QStringLiteral("增加") || m_strMilDir == QStringLiteral("减小")))
-            {
-                const double mileage = currentMileage();
-                const bool increasing = route().increasing;
-                const double enterKm = qMax(0, g_program_setInfor.AutoExposureEnterM) / 1000.0;
-                const double exitKm = qMax(0, g_program_setInfor.AutoExposureExitM) / 1000.0;
-                auto phaseAt = [&](int index) {
-                    const auto& tunnel = gtunnel_ledger_struct.at(index);
-                    if (tunnel.object_type != QStringLiteral("隧道")) return TunnelExposurePhase::Hold;
-                    const double lo = tunnel.tunnel_startMil + (increasing ? enterKm : exitKm);
-                    const double hi = tunnel.tunnel_endMil - (increasing ? exitKm : enterKm);
-                    return hi > lo ? tunnelExposurePhase(mileage, lo, hi, increasing, 0.0)
-                                   : TunnelExposurePhase::Hold;
-                };
-                // 同一组连续录制，各洞仍按自己的真实入口和出口计算调光范围。
-                if (m_autoGroupIndices.empty()) context.phase = phaseAt(m_idx);
-                for (int index : m_autoGroupIndices) {
-                    context.phase = phaseAt(index);
-                    if (context.phase != TunnelExposurePhase::Hold) break;
-                }
-            }
+            // 无可信位置时保持，不把无效里程当作经过某个出口。
+            context.cameraMask = 0;
+            m_QShowThd->setAutoExposureContext(context);
+            return;
         }
-        else
+        double guardM = 0.0;
+        if (merged && !p.DebugTimmerSwitch && m_gykHasBase && m_gykLastTimer.isValid())
+            guardM = exposureExitGuardM(km, m_gykLastMil, increasing, m_dspeed_GYK,
+                                         double(m_gykLastTimer.elapsed()));
+
+        // 不以 m_idx、组末出口或存储提前/延后距离推断洞内。未命中时默认 Hold。
+        context.cameraMask = 0;
+        for (auto& window : m_autoExposureWindows)
         {
-            // 手动检测没有可靠的物理洞口事件，操作者的开始/停止就是洞内边界。
+            const unsigned mask = window.cameraMask & m_exposureCameraMask;
+            if (!mask || !window.advance(km, increasing, p.AutoExposureEnterM,
+                                        p.AutoExposureExitM, merged, guardM))
+                continue;
             context.phase = TunnelExposurePhase::Learn;
+            context.tunnelRow = window.row;
+            context.cameraMask = mask;
+            break;
         }
     }
     m_QShowThd->setAutoExposureContext(context);
@@ -3855,6 +3871,7 @@ void TunnelDetection::beginAutoExposureSession(unsigned cameraMask)
 
 void TunnelDetection::endAutoExposureSession()
 {
+    m_autoExposureWindows.clear();
     m_exposureSessionActive = false;
     m_exposureCameraMask = 0;
     updateAutoExposureContext();

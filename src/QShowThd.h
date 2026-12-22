@@ -7,39 +7,7 @@
 #include <algorithm>
 #include <cmath>
 
-// 隧道自动曝光阶段上下文：仅描述当前是否允许自动调节，不保存独立曝光记忆。
-enum class TunnelExposurePhase { Hold, Adjust, Learn, Continuous };
-
-struct TunnelExposureContext
-{
-    TunnelExposurePhase phase = TunnelExposurePhase::Hold;
-    unsigned cameraMask = 0;
-    unsigned session = 0;
-    bool sessionActive = false; // true 代表采集会话仍在进行，避免停止采集被误判为出隧道
-
-    bool adjusts(int camera) const
-    {
-        return phase == TunnelExposurePhase::Continuous ||
-            (phase != TunnelExposurePhase::Hold && camera >= 0 && camera < 32 &&
-             (cameraMask & (1u << camera)) != 0);
-    }
-};
-
-inline TunnelExposurePhase tunnelExposurePhase(double mileageKm, double endpoint1Km,
-    double endpoint2Km, bool increasing, double portalMarginMeters = 5.0)
-{
-    if (!std::isfinite(mileageKm) || !std::isfinite(endpoint1Km) ||
-        !std::isfinite(endpoint2Km) || endpoint1Km == endpoint2Km)
-        return TunnelExposurePhase::Hold;
-    const double low = std::min(endpoint1Km, endpoint2Km);
-    const double high = std::max(endpoint1Km, endpoint2Km);
-    if (mileageKm < low || mileageKm > high)
-        return TunnelExposurePhase::Hold;
-    const double travelled = (increasing ? mileageKm - low : high - mileageKm) * 1000.0;
-    const double remaining = (increasing ? high - mileageKm : mileageKm - low) * 1000.0;
-    return travelled > portalMarginMeters && remaining > portalMarginMeters
-        ? TunnelExposurePhase::Learn : TunnelExposurePhase::Adjust;
-}
+#include "TunnelExposureGate.h"
 
 class QShowThd : public QObject
 {
@@ -97,7 +65,9 @@ signals:
 private:
     std::atomic<bool> m_limitsChanged{false};
     void configureLimits(int i);
-	std::mutex m_exposureContextMutex;
+    bool exposurePacketCurrent() const;
+    std::chrono::steady_clock::time_point m_exposureRefresh{};
+    std::mutex m_exposureContextMutex;
 	TunnelExposureContext m_requestedExposureContext;
 	TunnelExposureContext m_activeExposureContext;
 	bool m_exposureContextInitialized = false;

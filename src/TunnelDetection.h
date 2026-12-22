@@ -267,6 +267,8 @@ public:
      void failAutomaticAcquisition(int tunnelIndex, const QString& error);
      bool prepareAutoTunnelGroup(int firstIdx);
      void finishAutoTunnelGroup(int endTunnelIdx, double endMileage);
+     // 连录仍用相机并集，自动调光只使用各个物理隧道自己的窗口。
+     std::vector<TunnelExposureWindow> m_autoExposureWindows;
      std::vector<int> m_autoGroupIndices; // 本次连续录制包含的隧道索引（按行车顺序）
      QString m_autoGroupNumbers;          // 合并后的隧道编号，用“-”连接
      QString m_autoGroupNames;            // 合并后的隧道名称，用“-”连接
