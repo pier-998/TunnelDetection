@@ -47,7 +47,8 @@ typedef struct program_set_struct
     int ViewTotalNumber;   // 本系统视野通道总数量
     int CameraNumber;      // 相机数量
     int CameraType;        // 相机接口类型,0是网口，1是CamLink口
-    int UncoverTime;       // 防水盖动作时长
+    int UncoverTime;       // 旧接线推杆通电秒数。ED1 行程由单片机独立定时。
+    int CoverControlMode = 0; // 0 原 R2+R7，1 ED1 双脉冲，-1 配置无效禁止动作
     int ShowThdTime;       // 显示线程刷新周期，默认10ms，可以增加以降低显示所占用的系统资源
     int rukouThreshold;    // GYK里程和检测进口比较时的阈值
     int AutoCoverGapM = 10000; // 相邻洞口净间隔超过此值才自动关闭防水盖和照明（米）

@@ -6,6 +6,7 @@
 #include "CDiDo.h"
 #include "QMilThd.h"
 #include <memory>
+#include <future>
 
 class QPushButton;
 
@@ -37,6 +38,7 @@ public:
     void get1761xuhao();
 
     bool coverBusy() const;
+    void beginCoverRun();
     bool closingCover() const;
     bool automaticClosing() const { return (closingCover() && m_automaticCover) || m_pendingCover == 0; }
     bool equipmentReady(bool on) const;
@@ -64,6 +66,10 @@ public slots:
 private:
     std::unique_ptr<IDigitalOutput> m_output;
     bool m_outputReady = false;
+    std::future<int> m_ed1Frame;
+    const int m_coverMode = g_program_setInfor.CoverControlMode;
+    void sendEd1Frame();
+    void advanceEd1();
     enum class CoverState { Idle, Preparing, Moving, Settling, Fault };
     CoverState m_coverState = CoverState::Idle;
     bool m_coverOpen = false; // 当前动作方向，不等于到位

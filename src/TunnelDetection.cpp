@@ -89,7 +89,7 @@ TunnelDetection::TunnelDetection(QWidget* parent)
 {
     ui->setupUi(this);
 
-    setWindowTitle(QStringLiteral("隧道图像采集程序V2.131"));
+    setWindowTitle(QStringLiteral("隧道图像采集程序V2.135"));
     setWindowIcon(QIcon(":/images/app.png"));
     setStyleSheet(ModernStyle::sheet() + QStringLiteral(R"QSS(
 QMainWindow#TunnelDetection QToolBar {
@@ -171,12 +171,11 @@ QTableWidget#tableWidget::item:selected { background-color: #DBEAFE; color: #0F1
     {
         // 生成，读入
         DefaultIniFile();
-        LoadIniFile();
     }
-    else
-    {
-        // 读入
-        LoadIniFile();
+    if (!LoadIniFile()) {
+        g_program_setInfor.CoverControlMode = -1;
+        QMessageBox::warning(this, QStringLiteral("配置读取失败"),
+            QStringLiteral("无法完整读取 Config.xml，已禁用防水盖输出。请检查配置后重启。"));
     }
     if (g_program_setInfor.ObjectType == QStringLiteral("无砟轨道"))
     {
@@ -821,6 +820,8 @@ QTableWidget#tableWidget::item:selected { background-color: #DBEAFE; color: #0F1
                 if (error) qWarning().noquote() << message;
             });
     pSetLightDlg->setWindowTitle(QStringLiteral("设置照明-防水盖开闭"));
+    if (g_program_setInfor.CoverControlMode == 1)
+        statusbar->showMessage(QStringLiteral("防水盖使用 ED1 双脉冲，实际位置需现场确认。"), 12000);
 
     // 设置程序参数对话框
     pSetParaDlg = NULL;
@@ -971,6 +972,7 @@ void TunnelDetection::DefaultIniFile()
     writeToXmlElement(ProInforElement, "ViewTotalNumber", QString::number(g_program_setInfor.ViewTotalNumber, 10).toStdString().c_str());
     writeToXmlElement(ProInforElement, "CameraNumber", QString::number(g_program_setInfor.CameraNumber, 10).toStdString().c_str());
     writeToXmlElement(ProInforElement, "CameraType", QString::number(g_program_setInfor.CameraType, 10).toStdString().c_str());
+    writeToXmlElement(ProInforElement, "CoverControlMode", "0");
     writeToXmlElement(ProInforElement, "UncoverTime", QString::number(g_program_setInfor.UncoverTime, 10).toStdString().c_str());
     writeToXmlElement(ProInforElement, "ShowThdTime", QString::number(g_program_setInfor.ShowThdTime, 10).toStdString().c_str());
     writeToXmlElement(ProInforElement, "rukouThreshold", QString::number(g_program_setInfor.rukouThreshold, 10).toStdString().c_str());
@@ -1070,6 +1072,23 @@ bool TunnelDetection::LoadIniFile()
     TiXmlElement* genElement = rootElement->FirstChildElement("program_infor");
     if (!genElement) return false;
     RuntimeConfig::loadGap(document, genElement, this);
+    // 硬件模式只在启动时读取，禁止运行中切换接线方式。缺项兼容未改造的旧机器。
+    auto* modeNode = genElement->FirstChildElement("CoverControlMode");
+    if (!modeNode) {
+        g_program_setInfor.CoverControlMode = 0;
+        writeToXmlElement(genElement, "CoverControlMode", "0");
+        if (!RuntimeConfig::commitXml(document))
+            QMessageBox::warning(this, QStringLiteral("防水盖配置"),
+                QStringLiteral("无法补写 CoverControlMode，本次按旧接线运行。请核对接线和写入权限。"));
+    } else {
+        const QString mode = modeNode->GetText() ? QString::fromUtf8(modeNode->GetText()).trimmed() : QString();
+        const bool duplicate = modeNode->NextSiblingElement("CoverControlMode") != nullptr;
+        g_program_setInfor.CoverControlMode = duplicate ? -1 :
+            mode == QStringLiteral("0") ? 0 : mode == QStringLiteral("1") ? 1 : -1;
+        if (g_program_setInfor.CoverControlMode < 0)
+            QMessageBox::warning(this, QStringLiteral("防水盖控制已禁用"),
+                QStringLiteral("CoverControlMode 只允许一个节点，0 为原接线，1 为 ED1。请修正并重启。"));
+    }
     if ((genElement->FirstChildElement("ObjectType") != NULL) && (genElement->FirstChildElement("ObjectType")->FirstChild() != NULL))
         g_program_setInfor.ObjectType = QString(genElement->FirstChildElement("ObjectType")->FirstChild()->Value());
     if ((genElement->FirstChildElement("ZhuCong") != NULL) && (genElement->FirstChildElement("ZhuCong")->FirstChild() != NULL))
@@ -2606,6 +2625,11 @@ void TunnelDetection::autoModelActionSlot()
     const bool tunnelRun = g_program_setInfor.ObjectType == QStringLiteral("隧道") &&
         std::any_of(gtunnel_ledger_struct.begin(), gtunnel_ledger_struct.end(),
                     [](const auto& row) { return row.object_type.trimmed() == QStringLiteral("隧道"); });
+    if (tunnelRun && g_program_setInfor.CoverControlMode < 0) {
+        QMessageBox::warning(this, QStringLiteral("无法启动隧道联动"),
+            QStringLiteral("请先核对 Config.xml 的 CoverControlMode 与实际接线并重启。"));
+        return;
+    }
     // 三类简表都已按实际进入顺序重排。启动前检查每个方向的相机配置。
     QStringList problems;
     int disabledRows = 0;
@@ -2640,6 +2664,10 @@ void TunnelDetection::autoModelActionSlot()
                        .arg(g_program_setInfor.AutoCoverGapM);
     else
         strText += QStringLiteral("\n当前任务未启用隧道联动，请手动控制防水盖和照明。");
+    if (tunnelRun)
+        strText += g_program_setInfor.CoverControlMode == 1
+            ? QStringLiteral("\n当前使用 ED1 双脉冲，请确认两机配置和推杆状态。")
+            : QStringLiteral("\n当前使用原接线 R2 选向、R7 供电。");
     QMessageBox::StandardButton reply;
     reply = QMessageBox::information(this, QStringLiteral("请注意"),
                                      strText,
@@ -2658,6 +2686,7 @@ void TunnelDetection::autoModelActionSlot()
     if (m_completionBox) m_completionBox->close();
     m_detectionComplete = false;
     m_equipmentEnabled = tunnelRun;
+    if (tunnelRun) pSetLightDlg->beginCoverRun();
     m_sessionSaveFailed = false;
     m_missedTunnel = false;
     m_approach = {};
@@ -3408,7 +3437,7 @@ void TunnelDetection::timerUpDateAutoModeprogress()
             }
             const auto& row = gtunnel_ledger_struct[next];
             const double remaining = direction.toStart(row, km);
-            const TunnelAutomation::Timing timing{p.UncoverTime, double(m_dspeed_GYK)};
+            const TunnelAutomation::Timing timing{p.UncoverTime, double(m_dspeed_GYK), p.CoverControlMode == 1};
             const bool approaching = direction.toStop(row, km) > direction.afterM + eps;
             if (m_equipmentEnabled && approaching && m_approach.take(next, remaining, timing)) {
                 const QString reason = QStringLiteral("%1 距录制起点 %2 米").arg(row.tunnelName)
@@ -3454,7 +3483,7 @@ void TunnelDetection::afterRecordedGroup(int last, int exitRow, double km, qint6
     if (previous.object_type.trimmed() != QStringLiteral("隧道") ||
         target.object_type.trimmed() != QStringLiteral("隧道")) return;
     const auto& p = g_program_setInfor;
-    const TunnelAutomation::Timing timing{p.UncoverTime, double(m_dspeed_GYK)};
+    const TunnelAutomation::Timing timing{p.UncoverTime, double(m_dspeed_GYK), p.CoverControlMode == 1};
     const double gap = direction.gap(previous, target);
     double remaining = direction.toStart(target, km);
     // 落盘收口耗时也会占用洞外时间。距离由本轮采样得到，扣除保守行驶距离。

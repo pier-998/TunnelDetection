@@ -50,7 +50,11 @@ QSetLightDlg::QSetLightDlg(QMilThd *milDetect, QWidget *parent,
         r->addWidget(on); r->addWidget(off); r->addStretch(); v->addLayout(r);
         top->addWidget(box, 1);
     };
-    panel(ui->groupBox_fangshuigai, QStringLiteral("防水盖控制"), QString(), ui->pushButton_openGaizi, ui->pushButton_closeGaizi);
+    const QString wiring = m_coverMode == 1 ? QStringLiteral("新防水盖 R7 控制指令") :
+        m_coverMode == 0 ? QStringLiteral("原防水盖 R2 选向-R7 供电") : QStringLiteral("硬件配置无效，防水盖已禁用");
+    panel(ui->groupBox_fangshuigai, QStringLiteral("防水盖控制"), wiring, ui->pushButton_openGaizi, ui->pushButton_closeGaizi);
+    ui->pushButton_openGaizi->setEnabled(m_coverMode >= 0);
+    ui->pushButton_closeGaizi->setEnabled(m_coverMode >= 0);
     const bool gdEnabled = g_program_setInfor.onoff1784 != 0;
     panel(ui->groupBox_gdLight, QStringLiteral("无砟轨道小车照明"), gdEnabled ? QStringLiteral("小车照明操作") : QStringLiteral("当前配置未启用"), ui->pushButton_GD_openzhaoming, ui->pushButton_GD_closemingzhao);
     root->addLayout(top);
@@ -117,7 +121,13 @@ QSetLightDlg::QSetLightDlg(QMilThd *milDetect, QWidget *parent,
 QSetLightDlg::~QSetLightDlg()
 {
     m_coverTimer->stop();
-    if (m_coverState != CoverState::Idle)
+    // 正常关闭由主窗口等待 coverIdle。异常析构时先等发帧线程退出再销毁板卡。
+    if (m_ed1Frame.valid()) m_ed1Frame.wait();
+    if (m_coverMode == 1 && m_coverState != CoverState::Idle) {
+        if (!m_output->UpdateBits(0, ED1Cover::r7))
+            qCritical() << "ED1 R7 release failed:" << m_output->LastError();
+    }
+    else if (m_coverMode == 0 && m_coverState != CoverState::Idle)
     {
         // 先断电，待继电器释放后再恢复方向。
         if (m_output->UpdateBits(0, 0x80))
@@ -173,7 +183,8 @@ void QSetLightDlg::readEquipmentState()
 {
     QSettings ini(equipmentIniPath(), QSettings::IniFormat);
     ini.beginGroup(QStringLiteral("config"));
-    if (ini.value("CoverDevice", -1).toInt() == g_program_setInfor.Pci1761Num) {
+    if (ini.value("CoverDevice", -1).toInt() == g_program_setInfor.Pci1761Num &&
+        ini.value("CoverControlMode", 0).toInt() == m_coverMode && m_coverMode >= 0) {
         const QString state = ini.value("CoverState").toString();
         if (state == QStringLiteral("open")) m_position = 1;
         if (state == QStringLiteral("closed")) m_position = 0;
@@ -192,6 +203,7 @@ void QSetLightDlg::saveEquipmentState()
     QSettings ini(equipmentIniPath(), QSettings::IniFormat);
     ini.beginGroup(QStringLiteral("config"));
     ini.setValue("CoverDevice", g_program_setInfor.Pci1761Num);
+    ini.setValue("CoverControlMode", m_coverMode);
     const char* state = coverBusy() ? (m_coverOpen ? "opening" : "closing") :
                         m_position == 1 ? "open" : m_position == 0 ? "closed" : "unknown";
     ini.setValue("CoverState", QString::fromLatin1(state));
@@ -202,6 +214,16 @@ void QSetLightDlg::saveEquipmentState()
         const QString error = QStringLiteral("设备状态未能保存到 setting/config.ini，请检查目录权限。");
         qWarning().noquote() << error;
         emit equipmentMessage(error, true);
+    }
+}
+
+void QSetLightDlg::beginCoverRun()
+{
+    // 另一台主机可能已改变实际位置。新一轮自动模式首次接近时重新发出明确开盖命令。
+    if (m_coverMode == 1 && !coverBusy()) {
+        m_position = -1;
+        ModernWidgets::setPairSelection(ui->pushButton_openGaizi, ui->pushButton_closeGaizi, -1);
+        saveEquipmentState();
     }
 }
 
@@ -230,10 +252,16 @@ bool QSetLightDlg::needsShutdown() const
 
 void QSetLightDlg::requestAutomatic(bool on, const QString& reason)
 {
-    freshLedStatus();
+    const bool changeCover = coverBusy() ? m_coverOpen != on : m_position != int(on);
+    // ED1 自动首沿同时设灯，发码前避免等待读卡、写 ini。完成后再回读照明。
+    if (m_coverMode == 1 && m_ed1Frame.valid()) {
+        // 发送期间不要让界面线程等板卡锁，只保存最新目标。灯光在发完时复查。
+        m_pendingCover = int(on);
+        return;
+    }
+    if (m_coverMode != 1 || !changeCover) freshLedStatus();
     const int mask = AcquisitionControl::lightMask(g_program_setInfor.CameraNumber);
     const bool changeLight = mask && m_lightMask != (on ? mask : 0);
-    const bool changeCover = coverBusy() ? m_coverOpen != on : m_position != int(on);
     m_pendingCover = -1; // 后来的目标优先，不允许两次动作同时驱动推杆。
     if (!changeLight && !changeCover) return;
     const QString devices = changeLight && changeCover ? QStringLiteral("防水盖和照明") :
@@ -241,9 +269,15 @@ void QSetLightDlg::requestAutomatic(bool on, const QString& reason)
     const QString message = reason + (on ? QStringLiteral("，自动打开") : QStringLiteral("，自动关闭")) + devices;
     qInfo().noquote() << message;
     emit equipmentMessage(message, false);
+    // ED1 联动的照明位与 R7 首次闭合一同写入，随后等待并回读。
+    if (m_coverMode == 1 && changeCover) {
+        if (m_coverState == CoverState::Preparing) m_pendingCover = int(on);
+        else startCover(on, true);
+        return;
+    }
     if (changeLight) setCameraLights(static_cast<unsigned char>(mask), on);
     if (!changeCover) return;
-    if (coverBusy()) {
+    if (coverBusy() && !(m_coverMode == 1 && m_coverState == CoverState::Moving)) {
         m_pendingCover = int(on);
         return;
     }
@@ -256,8 +290,13 @@ void QSetLightDlg::pushButton_closeGaiziSlot() { startCover(false); }
 
 void QSetLightDlg::startCover(bool open, bool automatic)
 {
-    if (coverBusy()) return;
-    const int seconds = g_program_setInfor.UncoverTime;
+    if (m_coverMode != 0 && m_coverMode != 1) {
+        showControlError(QStringLiteral("防水盖动作"), QStringLiteral("请检查 CoverControlMode 配置并重启"));
+        return;
+    }
+    if (coverBusy() && !(m_coverMode == 1 && m_coverState == CoverState::Moving && open != m_coverOpen))
+        return;
+    const int seconds = m_coverMode == 1 ? ED1Cover::strokeSeconds : g_program_setInfor.UncoverTime;
     if (seconds <= 0 || seconds > (std::numeric_limits<int>::max)() / 1000)
     {
         showControlError(QStringLiteral("防水盖动作"), QStringLiteral("Config.xml 的 UncoverTime 必须为有效正整数（秒）"));
@@ -268,11 +307,17 @@ void QSetLightDlg::startCover(bool open, bool automatic)
     m_coverOpen = open;
     m_position = -1;
     m_automaticCover = automatic;
+    if (m_coverMode == 1) {
+        // 先投递发送任务，再写磁盘和刷新样式。磁盘慢不应推迟首个闭合沿。
+        sendEd1Frame();
+        if (m_coverState != CoverState::Preparing) return;
+    }
     saveEquipmentState();
     ModernWidgets::setPairSelection(ui->pushButton_openGaizi, ui->pushButton_closeGaizi, open ? 1 : 0);
     m_coverDurationMs = seconds * 1000;
     ui->pushButton_openGaizi->setEnabled(false);
     ui->pushButton_closeGaizi->setEnabled(false);
+    if (m_coverMode == 1) return;
     // 即使前次异常退出留下 R7 上电，也先断电并等待释放后再选方向。
     if (!updateOutput(0, 0x80, QStringLiteral("防水盖断电")))
     {
@@ -283,8 +328,85 @@ void QSetLightDlg::startCover(bool open, bool automatic)
     m_coverTimer->start(TunnelAutomation::relayDelayMs);
 }
 
+void QSetLightDlg::sendEd1Frame()
+{
+    const QString text = m_coverOpen ? QStringLiteral("正在发送开盖指令")
+                                     : QStringLiteral("正在发送关盖指令");
+    try {
+        auto* device = m_output.get();
+        const bool opening = m_coverOpen;
+        const unsigned char lights = m_automaticCover
+            ? AcquisitionControl::lightMask(g_program_setInfor.CameraNumber) : 0;
+        ui->groupBox_light->setEnabled(false);
+        m_ed1Frame = std::async(std::launch::async, [device, opening, lights]() {
+            return device->SendEd1Command(opening, lights);
+        });
+        m_coverTimer->start(50);
+        setControlStatus(text, "busy");
+        emit equipmentMessage(text, false);
+    } catch (...) {
+        ui->groupBox_light->setEnabled(true);
+        finishCover(QStringLiteral("无法启动  发帧线程，请核对板卡和防水盖。"));
+    }
+}
+
+void QSetLightDlg::advanceEd1()
+{
+    if (m_coverState == CoverState::Moving) {
+        finishCover();
+        return;
+    }
+    if (m_coverState != CoverState::Preparing) return;
+    int result = -1;
+    try {
+        if (m_ed1Frame.valid() &&
+            m_ed1Frame.wait_for(std::chrono::milliseconds(0)) != std::future_status::ready) {
+            m_coverTimer->start(25);
+            return;
+        }
+        if (m_ed1Frame.valid()) result = m_ed1Frame.get();
+    } catch (...) {
+        result = -1;
+    }
+    ui->groupBox_light->setEnabled(true);
+    // 先复制故障快照，再读取照明。禁止用后续查询结果覆盖首次故障。
+    const QString detail = result > 0 ? m_output->LastError() : QString();
+    freshLedStatus();
+    if (result != 0) {
+        QString message = QStringLiteral("ED1 发送异常（代码 %1）").arg(result);
+        if (!detail.isEmpty()) message += QStringLiteral("，") + detail;
+        else message += QStringLiteral("，请检查控制卡和推杆实际位置");
+        finishCover(message);
+        return;
+    }
+    m_coverState = CoverState::Moving;
+    // 发送过程中有新的相反目标，先保证上一帧完整，再由 ED1 负责换向停顿。
+    const int next = m_pendingCover;
+    m_pendingCover = -1;
+    if (next >= 0 && next != int(m_coverOpen)) {
+        startCover(next == 1, true);
+        return;
+    }
+    if (next >= 0 && next == int(m_coverOpen) && !m_automaticCover) {
+        // 手动发码途中收到同方向的自动联动目标，补做灯光，不再发送开关盖指令。
+        m_automaticCover = true;
+        setCameraLights(AcquisitionControl::lightMask(g_program_setInfor.CameraNumber), m_coverOpen);
+    }
+    const QString text = m_coverOpen ? QStringLiteral("开盖指令已发出")
+                                     : QStringLiteral("关盖指令已发出");
+    setControlStatus(text, "busy");
+    emit equipmentMessage(text, false);
+    ui->pushButton_openGaizi->setEnabled(!m_coverOpen);
+    ui->pushButton_closeGaizi->setEnabled(m_coverOpen);
+    m_coverTimer->start(ED1Cover::afterFrameMs);
+}
+
 void QSetLightDlg::advanceCover()
 {
+    if (m_coverMode == 1) {
+        advanceEd1();
+        return;
+    }
     if (m_coverState == CoverState::Preparing)
     {
         // 开盖接通 R2，关盖明确断开 R2，然后才允许接通 R7。
@@ -320,11 +442,11 @@ void QSetLightDlg::finishCover(const QString& error)
 {
     m_coverTimer->stop();
     QString finalError = error;
-    if (!error.isEmpty())
+    if (!error.isEmpty() && m_coverMode == 0)
     {
-        // 出错仍尝试断电；未确认断电时不能切换电机极性。
+        // ED1 在独占板卡的线程内已处理释放和复核，不重复读改写，也不重发整帧。
         if (!m_output->UpdateBits(0, 0x80))
-            finalError += QStringLiteral("；防水盖断电失败，请检查控制卡和电源：%1").arg(m_output->LastError());
+            finalError += QStringLiteral("，防水盖断电失败，请检查控制卡和电源 %1").arg(m_output->LastError());
     }
     m_coverState = CoverState::Idle;
     if (!finalError.isEmpty())
@@ -337,7 +459,12 @@ void QSetLightDlg::finishCover(const QString& error)
     else
     {
         m_position = int(m_coverOpen);
-        setControlStatus(QStringLiteral("防水盖控制指令执行完成"), "ok");
+        if (m_coverMode == 1) {
+            const QString text = m_coverOpen ? QStringLiteral(" 开盖行程结束")
+                                             : QStringLiteral(" 关盖行程结束");
+            setControlStatus(text, "idle");
+            emit equipmentMessage(text, false);
+        } else setControlStatus(QStringLiteral("防水盖控制指令执行完成"), "ok");
     }
     ui->pushButton_openGaizi->setEnabled(true);
     ui->pushButton_closeGaizi->setEnabled(true);
@@ -352,7 +479,10 @@ void QSetLightDlg::finishCover(const QString& error)
     } else if (m_automaticCover) {
         const bool ready = equipmentReady(m_coverOpen);
         const QString text = m_coverOpen ? QStringLiteral("自动开盖指令执行完成") : QStringLiteral("自动关盖指令执行完成");
-        emit equipmentMessage(ready ? text : text + QStringLiteral("，请检查照明状态"), !ready);
+        if (m_coverMode == 0)
+            emit equipmentMessage(ready ? text : text + QStringLiteral("，请检查照明状态"), !ready);
+        else if (!ready)
+            emit equipmentMessage(QStringLiteral(" 已发送指令"), true);
     }
     emit coverIdle();
 }
@@ -451,6 +581,7 @@ void QSetLightDlg::setLED(QLabel *label, int color, int size)
 
 void QSetLightDlg::freshLedStatus()
 {
+    if (m_coverMode == 1 && m_ed1Frame.valid()) return;
     unsigned char portData = 0;
     const bool ok = m_outputReady && m_output->ReadValue(portData);
     if (m_outputReady && !ok) showControlError(QStringLiteral("照明状态回读"), m_output->LastError());

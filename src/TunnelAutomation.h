@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include "ED1Cover.h"
 
 // 台账的两端均为 km。对外的距离统一为 m，沿行车方向尚未到达为正。
 namespace TunnelAutomation {
@@ -42,13 +43,17 @@ struct Route {
 struct Timing {
     int strokeSeconds;
     double speedKmh;
+    bool viaEd1 = false;
     bool valid() const {
+        if (viaEd1) return true;
         return strokeSeconds > 0 && strokeSeconds <= (std::numeric_limits<int>::max)() / 1000;
     }
     // 即使此时停车，也按线路设计速度留足加速余量。
     double oneWayM() const {
         const double speed = (std::max)(designSpeedKmh, std::abs(speedKmh));
-        return std::ceil(speed * (strokeSeconds + 2.0 * relayDelayMs / 1000.0 + reserveSeconds) / 3.6 - epsilonM);
+        const double actionSeconds = viaEd1 ? double(ED1Cover::budgetSeconds)
+                                            : strokeSeconds + 2.0 * relayDelayMs / 1000.0;
+        return std::ceil(speed * (actionSeconds + reserveSeconds) / 3.6 - epsilonM);
     }
     bool prepare(double toStartM) const {
         return toStartM <= oneWayM() + epsilonM;
