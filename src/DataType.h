@@ -1,4 +1,4 @@
-#pragma once
+﻿#pragma once
 #define MAXCAMNUM 10 // 最大连接相机数量
 #define RouteInfoSize 256
 #define MAXFRAME 16 // 2K128,4K256
@@ -47,9 +47,12 @@ typedef struct program_set_struct
     int ViewTotalNumber;   // 本系统视野通道总数量
     int CameraNumber;      // 相机数量
     int CameraType;        // 相机接口类型,0是网口，1是CamLink口
-    int UncoverTime;       // 防水盖动作时长
+    int UncoverTime;       // 旧接线推杆通电秒数。ED1 行程由单片机独立定时。
+    int CoverControlMode = 0; // 0 原 R2+R7，1 ED1 双脉冲，-1 配置无效禁止动作
     int ShowThdTime;       // 显示线程刷新周期，默认10ms，可以增加以降低显示所占用的系统资源
     int rukouThreshold;    // GYK里程和检测进口比较时的阈值
+    int TunnelMergeGapM = 0; // 隧道连录的独立净间隔阈值，单位米
+    int AutoCoverGapM = 10000; // 相邻洞口净间隔超过此值才自动关闭防水盖和照明（米）
     int chukouThreshold;   // GYK里程和检测出口比较时的阈值
 
     int GYKPosValue;        // GYK设在车辆的位置，修正GYK里程
@@ -59,16 +62,21 @@ typedef struct program_set_struct
     int DebugMilInc1Dec0;   // 调试时，里程增1减0
     int DebugMilStepLength; // 调试时，里程变化步长
 
-    QString danxian;           // 检测单线隧道，所有相机工作，与走形行别，面向大小里程无关
-    QString shuang_xia_da;     // 检测双线隧道，走下行，面向大里程
-    QString shuang_xia_xiao;   // 检测双线隧道，走下行，面向小里程
-    QString shuang_shang_da;   // 检测双线隧道，走上行，面向大里程
-    QString shuang_shang_xiao; // 检测双线隧道，走上行，面向小里程
-
-    QString xia_da_zuo;     // 检测左侧声屏障，走下行，面向大里程
-    QString xia_xiao_zuo;   // 检测左侧声屏障，走下行，面向小里程
-    QString shang_da_you;   // 检测右侧声屏障，走上行，面向大里程
-    QString shang_xiao_you; // 检测右侧声屏障，走上行，面向小里程
+    QString danxian; // 隧道单线
+    QString shuang_xia_da; // 隧道双线下行，车头朝大里程
+    QString shuang_xia_xiao; // 隧道双线下行，车头朝小里程
+    QString shuang_shang_da; // 隧道双线上行，车头朝大里程
+    QString shuang_shang_xiao; // 隧道双线上行，车头朝小里程
+    QString sheng_danxian; // 声屏障单线
+    QString sheng_xia_da; // 声屏障双线下行，车头朝大里程
+    QString sheng_xia_xiao; // 声屏障双线下行，车头朝小里程
+    QString sheng_shang_da; // 声屏障双线上行，车头朝大里程
+    QString sheng_shang_xiao; // 声屏障双线上行，车头朝小里程
+    QString biaopo_danxian; // 边坡单线
+    QString biaopo_xia_da; // 边坡双线下行，车头朝大里程
+    QString biaopo_xia_xiao; // 边坡双线下行，车头朝小里程
+    QString biaopo_shang_da; // 边坡双线上行，车头朝大里程
+    QString biaopo_shang_xiao; // 边坡双线上行，车头朝小里程
 
     QString pictureWH; // 图片宽高
 
@@ -101,11 +109,21 @@ typedef struct program_set_struct
         CameraNumber = 4;
         CameraType = 0;
         UncoverTime = 10;
-        danxian = "(1,0)(2,0)(3,0)(4,0)(5,0)(6,0)(7,0)(8,0)(9,0)(10,0)";
-        shuang_xia_da = "(1,0)(2,0)(3,0)(4,0)(5,0)(6,0)(7,0)(8,0)(9,0)(10,0)";
-        shuang_xia_xiao = "(1,0)(2,0)(3,0)(4,0)(5,0)(6,0)(7,0)(8,0)(9,0)(10,0)";
-        shuang_shang_da = "(1,0)(2,0)(3,0)(4,0)(5,0)(6,0)(7,0)(8,0)(9,0)(10,0)";
-        shuang_shang_xiao = "(1,0)(2,0)(3,0)(4,0)(5,0)(6,0)(7,0)(8,0)(9,0)(10,0)";
+        danxian = QStringLiteral("(1,1)(2,1)(3,1)(4,1)(5,0)(6,0)(7,0)(8,0)(9,0)(10,0)");
+        shuang_xia_da = QStringLiteral("(1,1)(2,1)(3,1)(4,1)(5,0)(6,0)(7,0)(8,0)(9,0)(10,0)");
+        shuang_xia_xiao = QStringLiteral("(1,0)(2,0)(3,0)(4,0)(5,1)(6,1)(7,1)(8,1)(9,0)(10,0)");
+        shuang_shang_da = QStringLiteral("(1,0)(2,0)(3,0)(4,0)(5,1)(6,1)(7,1)(8,1)(9,0)(10,0)");
+        shuang_shang_xiao = QStringLiteral("(1,1)(2,1)(3,1)(4,1)(5,0)(6,0)(7,0)(8,0)(9,0)(10,0)");
+        sheng_danxian = QStringLiteral("(1,1)(2,1)(3,1)(4,1)(5,1)(6,1)(7,1)(8,1)(9,0)(10,0)");
+        sheng_xia_da = QStringLiteral("(1,1)(2,1)(3,1)(4,1)(5,0)(6,0)(7,0)(8,0)(9,0)(10,0)");
+        sheng_xia_xiao = QStringLiteral("(1,0)(2,0)(3,0)(4,0)(5,1)(6,1)(7,1)(8,1)(9,0)(10,0)");
+        sheng_shang_da = QStringLiteral("(1,0)(2,0)(3,0)(4,0)(5,1)(6,1)(7,1)(8,1)(9,0)(10,0)");
+        sheng_shang_xiao = QStringLiteral("(1,1)(2,1)(3,1)(4,1)(5,0)(6,0)(7,0)(8,0)(9,0)(10,0)");
+        biaopo_danxian = QStringLiteral("(1,1)(2,0)(3,0)(4,0)(5,0)(6,0)(7,0)(8,1)(9,0)(10,0)");
+        biaopo_xia_da = QStringLiteral("(1,1)(2,0)(3,0)(4,0)(5,0)(6,0)(7,0)(8,0)(9,0)(10,0)");
+        biaopo_xia_xiao = QStringLiteral("(1,0)(2,0)(3,0)(4,0)(5,0)(6,0)(7,0)(8,1)(9,0)(10,0)");
+        biaopo_shang_da = QStringLiteral("(1,0)(2,0)(3,0)(4,0)(5,0)(6,0)(7,0)(8,1)(9,0)(10,0)");
+        biaopo_shang_xiao = QStringLiteral("(1,1)(2,0)(3,0)(4,0)(5,0)(6,0)(7,0)(8,0)(9,0)(10,0)");
         pictureWH = "(4096,4096)(4096,4096)(4096,4096)(4096,4096)(4096,4096)(4096,4096)(4096,4096)(4096,4096)(0,0)(0,0)";
         Table_rows = 1000;
         big_mil_onoff = 0;
@@ -212,7 +230,7 @@ typedef struct CAMERAINFORSTRUCT
 typedef struct tunnel_data_struct
 {
     int ixh;
-    QString object_type;   // 检测对象类型：隧道、声屏障
+    QString object_type;   // 检测对象类型：隧道、边坡、声屏障
     QString bureau_name;   // 局名_新增
     QString division_name; // 段名_新增
     QString section_name;  // 区间_新增
@@ -220,7 +238,7 @@ typedef struct tunnel_data_struct
     QString lineName;      // 线路名称
     QString lineLevel;     // 线路等级
     QString tunnelName;    // 隧道名称，改为设备名称
-    QString tunnelType;    // 隧道单双线   0单线，1双线；声屏障指的是左右侧：左侧，右侧
+    QString tunnelType;    // 设备线别，支持单、单线、双、双线，兼容旧表侧别
     QString tunnelXingbie; // 隧道行别,0上行，1下行，2上下行
     QString tunnelCode;    // 隧道编码，改为设备编码
     QString tunnelNumber;  // 隧道号，改为设备号

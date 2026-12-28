@@ -38,6 +38,7 @@ public:
 	QRadioButton *m_radioAuto;
 	int m_autoStatusRefreshCounter = 0;
 
+    void refreshLimitLabels();
 	void show_us();
 	void show_gain();
 	void show_Frequency();

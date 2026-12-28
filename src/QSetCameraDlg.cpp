@@ -1,4 +1,4 @@
-#include "QSetCameraDlg.h"
+﻿#include "QSetCameraDlg.h"
 #include "ui_QSetCameraDlg.h"
 #include <QCoreApplication>
 #include <QSaveFile>
@@ -173,16 +173,24 @@ void QSetCameraDlg::rebuildCameraCards()
     grid->activate();
 }
 
+void QSetCameraDlg::refreshLimitLabels()
+{
+    for (int i = 0; i < m_cardCount; ++i) {
+        const auto& cfg = g_cameraInfor[i];
+        m_exposureRange[i]->setText(QStringLiteral("范围：%1 – %2").arg(cfg.ExposureTimeMin).arg(cfg.ExposureTimeMax));
+        m_gainRange[i]->setText(QStringLiteral("范围：%1 – %2").arg(cfg.GainMin).arg(cfg.GainMax));
+    }
+}
+
 void QSetCameraDlg::refreshCameraConfig()
 {
     const int count = qBound(0, int(g_program_setInfor.CameraNumber), int(MAXCAMNUM));
     if (count != m_cardCount) rebuildCameraCards();
+    refreshLimitLabels();
     for (int i = 0; i < count; ++i) {
         const auto &cfg = g_cameraInfor[i];
         m_name[i]->setText(CameraUiHelper::displayName(cfg.Name));
         m_name[i]->setToolTip(cfg.Name);
-        m_exposureRange[i]->setText(QStringLiteral("范围：%1 – %2").arg(cfg.ExposureTimeMin).arg(cfg.ExposureTimeMax));
-        m_gainRange[i]->setText(QStringLiteral("范围：%1 – %2").arg(cfg.GainMin).arg(cfg.GainMax));
         if (!cfg.Name.trimmed().isEmpty()) {
             LineEdit_us[i]->setText(QString::number(cfg.ExposureTime, 'f', 0));
             LineEdit_gain[i]->setText(QString::number(cfg.Gain));

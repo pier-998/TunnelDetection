@@ -1,7 +1,8 @@
-#pragma once
+﻿#pragma once
 //#include "bdaqctrl.h"
 #include "Globals.h" 
 #include "IDigitalOutput.h"
+#include <chrono>
 
 
 // avoid importing entire std namespace in headers to prevent symbol conflicts (e.g. std::byte vs global byte)
@@ -39,6 +40,7 @@ public:
 public:
     BOOL InitDiDo(int devnum) override;
     BOOL UpdateBits(unsigned char setBits, unsigned char clearBits) override;
+    int SendEd1Command(bool open, unsigned char lights) override;
     QString LastError() const override
     {
         std::lock_guard<std::recursive_mutex> guard(m_ioMutex);
@@ -64,6 +66,7 @@ public:
 
 	void get1761xuhao();
 private:
+    std::chrono::steady_clock::time_point m_nextEd1{};
 	mutable std::recursive_mutex m_ioMutex;
 	bool m_ready = false;
 	QString m_lastError;
