@@ -27,8 +27,13 @@ struct Group {
     int exitRow = -1; // 组内沿行车方向最远的出口，未必是最后一行
 };
 
-template<class Rows> Group group(const Rows& rows, int first, const TunnelAutomation::Route& route,
-                                 double currentKm = (std::numeric_limits<double>::quiet_NaN)())
+struct AllTunnels {
+    template<class Row> bool operator()(const Row&) const { return true; }
+};
+
+template<class Rows, class IsTunnel = AllTunnels> Group group(const Rows& rows, int first, const TunnelAutomation::Route& route,
+                                 double currentKm = (std::numeric_limits<double>::quiet_NaN)(),
+                                 IsTunnel isTunnel = {})
 {
     Group result;
     if (first < 0 || first >= static_cast<int>(rows.size())) return result;
@@ -36,7 +41,8 @@ template<class Rows> Group group(const Rows& rows, int first, const TunnelAutoma
     result.members.push_back(first);
     for (int i = first + 1; i < static_cast<int>(rows.size()); ++i) {
         const auto& farthest = rows[result.exitRow];
-        if (!route.merges(farthest, rows[i])) break;
+        // 边坡、声屏障及混合设备仍按原录制窗口重叠规则，不扩大到隧道专用阈值。
+        if (!route.merges(farthest, rows[i], isTunnel(farthest) && isTunnel(rows[i]))) break;
         result.lastRow = i;
         // 从长区间中途恢复时，不把早已经过的短区间计为本次录制。
         if (std::isfinite(currentKm) && route.toStop(rows[i],currentKm) <= route.afterM + TunnelAutomation::epsilonM)
@@ -44,6 +50,37 @@ template<class Rows> Group group(const Rows& rows, int first, const TunnelAutoma
         result.members.push_back(i);
         if ((route.exitKm(rows[i]) - route.exitKm(farthest)) * route.step() > 0)
             result.exitRow = i;
+    }
+    return result;
+}
+
+constexpr double manualMatchLimitM = 300.0;
+
+// 使用未经曝光偏移的点击里程。洞内距离为 0，洞外取最近洞口。
+// 等距时优先接下来要进入的隧道，嵌套区间优先入口较近的一项。
+template<class Rows, class IsTunnel>
+int manualTunnel(const Rows& rows, const TunnelAutomation::Route& route, double km,
+                 int selected, IsTunnel isTunnel)
+{
+    if (!std::isfinite(km)) return -1;
+    constexpr double eps = TunnelAutomation::epsilonM;
+    int result = -1;
+    double nearest = manualMatchLimitM, bestEntry = 0;
+    for (int i = 0; i < static_cast<int>(rows.size()); ++i) {
+        if (selected >= 0 && selected != i) continue;
+        const auto& row = rows[i];
+        if (!isTunnel(row) || !std::isfinite(row.tunnel_startMil) || !std::isfinite(row.tunnel_endMil)
+            || row.tunnel_startMil >= row.tunnel_endMil) continue;
+        const double d = (std::max)(0.0, (std::max)(row.tunnel_startMil - km, km - row.tunnel_endMil)) * 1000.0;
+        if (d > manualMatchLimitM + eps) continue;
+        const double entryM = route.toEntry(row, km);
+        if (result < 0 || d < nearest - eps || (std::abs(d - nearest) <= eps &&
+            ((entryM >= 0 && bestEntry < 0) || ((entryM >= 0) == (bestEntry >= 0) &&
+             std::abs(entryM) < std::abs(bestEntry))))) {
+            result = i;
+            nearest = d;
+            bestEntry = entryM;
+        }
     }
     return result;
 }

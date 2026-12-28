@@ -15,6 +15,7 @@ struct Route {
     bool increasing;
     int beforeM;
     int afterM;
+    int mergeGapM = -1; // 未指定的旧调用仍按录制窗口重叠判断
 
     int step() const { return increasing ? 1 : -1; }
     template<class Row> double entry(const Row& r) const {
@@ -26,6 +27,9 @@ struct Route {
     template<class Row> double toEntry(const Row& r, double km) const {
         return (entry(r) - km) * step() * 1000.0;
     }
+    template<class Row> double exposureOffsetKm(const Row& row, double clickKm) const {
+        return clickKm + step() * beforeM / 1000.0 - entry(row);
+    }
     template<class Row> double toStart(const Row& r, double km) const {
         return toEntry(r, km) - beforeM;
     }
@@ -35,8 +39,20 @@ struct Route {
     template<class Row> double gap(const Row& prev, const Row& next) const {
         return toEntry(next, exitKm(prev));
     }
-    template<class Row> bool merges(const Row& prev, const Row& next) const {
-        return gap(prev, next) < double(beforeM) + afterM - epsilonM;
+    template<class Row> bool merges(const Row& prev, const Row& next, bool tunnelPair = true) const {
+        const double limit = tunnelPair && mergeGapM >= 0 ? double(mergeGapM) : double(beforeM) + afterM;
+        return gap(prev, next) < limit - epsilonM;
+    }
+
+    // 仅用于已决定分录的相邻组。若录制余量重叠，在两洞之间的重叠段中点交接。
+    // 交接不早于上一洞出口、不晚于下一洞入口，避免短洞在前组停录前已被越过。
+    template<class Row> double toSplitStop(const Row& prev, const Row& next, double km) const {
+        const double gapM = gap(prev, next);
+        const double nominal = toStop(prev, km);
+        if (gapM < 0 || gapM >= double(beforeM) + afterM - epsilonM) return nominal;
+        const double from = (std::max)(0.0, gapM - beforeM);
+        const double to = (std::min)(gapM, double(afterM));
+        return nominal - afterM + (from + to) / 2.0;
     }
 };
 

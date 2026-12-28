@@ -51,6 +51,7 @@ typedef struct program_set_struct
     int CoverControlMode = 0; // 0 原 R2+R7，1 ED1 双脉冲，-1 配置无效禁止动作
     int ShowThdTime;       // 显示线程刷新周期，默认10ms，可以增加以降低显示所占用的系统资源
     int rukouThreshold;    // GYK里程和检测进口比较时的阈值
+    int TunnelMergeGapM = 0; // 隧道连录的独立净间隔阈值，单位米
     int AutoCoverGapM = 10000; // 相邻洞口净间隔超过此值才自动关闭防水盖和照明（米）
     int chukouThreshold;   // GYK里程和检测出口比较时的阈值
 

@@ -266,6 +266,15 @@ public:
      void editRuntimeConfig();
      void failAutomaticAcquisition(int tunnelIndex, const QString& error);
      bool prepareAutoTunnelGroup(int firstIdx);
+     double groupRemainingM(double km) const;
+     void finishManualTakeover();
+     bool m_stopPrompt = false;          // 弹出确认框时只暂停自动启停，继续写数据和更新曝光
+     bool m_manualTakeover = false;      // 同一组相机和文件从自动存储移交到手动停止
+     int m_selectedManualRow = -1;       // 仅由右键显式选择，不复用上一组自动行号
+     bool m_manualCsvReady = false;
+     int m_manualRow = -1;               // 本次手动录制的目标，-1 为独立测试目录
+     int matchManualRow(double clickKm) const;
+     void prepareManualExposure(unsigned cameraMask);
      void finishAutoTunnelGroup(int endTunnelIdx, double endMileage);
      // 连录仍用相机并集，自动调光只使用各个物理隧道自己的窗口。
      std::vector<TunnelExposureWindow> m_autoExposureWindows;
@@ -302,7 +311,7 @@ public:
      void beginAutoExposureSession(unsigned cameraMask);
      void endAutoExposureSession();
      bool m_exposureSessionActive = false;
-     bool m_exposureSessionAutomatic = false;
+     bool m_exposureSessionAutomatic = false; // 使用逐洞曝光窗口，包含手动起录对齐后的窗口
      unsigned m_exposureCameraMask = 0;
      unsigned m_exposureSession = 0;
      Ui::TunnelDetection *ui;

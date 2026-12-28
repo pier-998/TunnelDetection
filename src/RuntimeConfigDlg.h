@@ -8,6 +8,7 @@
 #include <QSaveFile>
 #include <QScrollArea>
 #include <QRegularExpression>
+#include <limits>
 
 namespace RuntimeConfig {
 inline QString path() {
@@ -41,6 +42,36 @@ inline void loadGap(TiXmlDocument& document, TiXmlElement* program, QWidget* par
     } else {
         QMessageBox::warning(parent, QStringLiteral("运行配置"),
             QStringLiteral("隧道间隔必须为非负整数。本次使用 10000 米，请从“系统 → 修改配置”修正。"));
+    }
+}
+
+// 仅迁移旧文件时取原来两个录制距离的和，后续修改提前量或延后量不改变合并距离。
+inline int legacyMergeGap(int beforeM, int afterM) {
+    const qint64 sum = qint64(beforeM) + qint64(afterM);
+    if (sum <= 0) return 0;
+    constexpr int upper = (std::numeric_limits<int>::max)();
+    return sum > upper ? upper : int(sum);
+}
+
+inline void loadMergeGap(TiXmlDocument& doc, TiXmlElement* program, QWidget* parent) {
+    auto& p = g_program_setInfor;
+    auto* node = program->FirstChildElement("TunnelMergeGapM");
+    bool ok = false;
+    const int value = node && node->GetText() ?
+        QString::fromUtf8(node->GetText()).trimmed().toInt(&ok) : -1;
+    if (ok && value >= 0) {
+        p.TunnelMergeGapM = value;
+        return;
+    }
+    p.TunnelMergeGapM = legacyMergeGap(p.rukouThreshold, p.chukouThreshold);
+    if (!node || !node->GetText() || QString::fromUtf8(node->GetText()).trimmed().isEmpty()) {
+        writeToXmlElement(program, "TunnelMergeGapM", QByteArray::number(p.TunnelMergeGapM).constData());
+        if (commitXml(doc)) return;
+        QMessageBox::warning(parent, QStringLiteral("运行配置"),
+            QStringLiteral("未能补写隧道合并距离。本次使用 %1 米，请检查 Config.xml 写入权限。").arg(p.TunnelMergeGapM));
+    } else {
+        QMessageBox::warning(parent, QStringLiteral("运行配置"),
+            QStringLiteral("隧道合并距离须为非负整数。本次使用 %1 米，请在“系统 → 修改配置”中修正。").arg(p.TunnelMergeGapM));
     }
 }
 
@@ -93,11 +124,15 @@ public:
         };
         const auto& p = g_program_setInfor;
         auto* d = panel(QStringLiteral("录制与自动曝光"),
-            QStringLiteral("录制范围向洞外延伸，自动曝光范围向洞内收缩。距离均以实际洞口为准。"));
+            QStringLiteral("录制范围向洞外延伸，自动曝光范围向洞内收缩。手动采集按点击里程和进洞提前量估算洞口。"));
         field(d, 0, 0, 0, QStringLiteral("进洞前开始录制（米）"), QString::number(p.rukouThreshold));
         field(d, 0, 2, 1, QStringLiteral("出洞后停止录制（米）"), QString::number(p.chukouThreshold));
         field(d, 1, 0, 2, QStringLiteral("进洞后开始调光（米）"), QString::number(p.AutoExposureEnterM));
         field(d, 1, 2, 3, QStringLiteral("出洞前停止调光（米）"), QString::number(p.AutoExposureExitM));
+        field(d, 2, 0, 11, QStringLiteral("隧道合并距离（米）"), QString::number(p.TunnelMergeGapM));
+        auto* mergeHelp = label(QStringLiteral("净间隔小于此值时连续录制，曝光仍逐洞调整。"), "muted", content);
+        mergeHelp->setWordWrap(true);
+        d->addWidget(mergeHelp, 2, 2, 1, 2);
         auto* gap = panel(QStringLiteral("防水盖与照明"),
             QStringLiteral("相邻隧道净间隔超过此值且时间充足时自动关闭。下次录制前提前开启。"));
         field(gap, 0, 0, 4, QStringLiteral("自动关闭间隔（米）"), QString::number(p.AutoCoverGapM));
@@ -143,12 +178,12 @@ public:
     bool limitsChanged = false;
 
 private:
-    QLineEdit* fields[11] = {};
+    QLineEdit* fields[12] = {};
     QLabel* feedback = nullptr;
     static const char* key(int i) {
         static const char* const names[] = {"rukouThreshold","chukouThreshold","AutoExposureEnterM",
             "AutoExposureExitM","AutoCoverGapM","ExposureTimeMin","ExposureTimeMax","GainMin",
-            "GainMax","AutoBrightnessMin","AutoBrightnessMax"};
+            "GainMax","AutoBrightnessMin","AutoBrightnessMax","TunnelMergeGapM"};
         return names[i];
     }
 
@@ -197,7 +232,10 @@ private:
         if (v[7] > v[8]) return invalid(7, QStringLiteral("最小增益不能大于最大增益。"));
         if (!ok1 || !ok2 || !limits.valid())
             return invalid(9, QStringLiteral("自动亮度范围为 1 至 254，上限至少比下限大 1。"));
-        const QString error = persist(v, limits);
+        bool mergeOk = false;
+        const int mergeM = fields[11]->text().trimmed().toInt(&mergeOk);
+        if (!mergeOk || mergeM < 0) return invalid(11, QStringLiteral("隧道合并距离请输入非负整数。"));
+        const QString error = persist(v, limits, mergeM);
         if (!error.isEmpty()) {
             QMessageBox::warning(this, QStringLiteral("配置未保存"), error);
             return;
@@ -205,7 +243,7 @@ private:
         accept();
     }
 
-    QString persist(const int* v, const Limits& limits) {
+    QString persist(const int* v, const Limits& limits, int mergeM) {
         std::lock_guard<std::mutex> guard(RuntimeConfig::mutex());
         TiXmlDocument doc(path().toLocal8Bit().constData());
         if (!doc.LoadFile() || !doc.RootElement()) return QStringLiteral("无法读取 Config.xml，请检查文件。");
@@ -224,6 +262,7 @@ private:
         }
         for (int i = 0; i < 5; ++i)
             writeToXmlElement(program, key(i), QByteArray::number(v[i]).constData());
+        writeToXmlElement(program, key(11), QByteArray::number(mergeM).constData());
         const QRegularExpression cameraName(QStringLiteral("^camera[0-9]+$"));
         for (auto* c = cameras->FirstChildElement(); c; c = c->NextSiblingElement()) {
             if (!cameraName.match(QString::fromUtf8(c->Value())).hasMatch()) continue;
@@ -237,6 +276,7 @@ private:
         p.AutoExposureEnterM = v[2];
         p.AutoExposureExitM = v[3];
         p.AutoCoverGapM = v[4];
+        p.TunnelMergeGapM = mergeM;
         for (int i = 0; i < p.CameraNumber; ++i) {
             if (!(limits == Limits::from(g_cameraInfor[i]))) limitsChanged = true;
             limits.apply(g_cameraInfor[i]);
